@@ -51,7 +51,75 @@ boot時はmulti-user.targetからManager、Core、Mission bag、走行制御を�
 
 初回配置やunit更新はJetson上で別途実施します。このrepository内のunit template変更だけでは稼働中Jetsonへ反映されません。
 
-### boot時のbag時刻
+### GNSS時刻・初期化・記録安定化を待つ起動（推奨構成）
+
+今回の実機起動はRTC方式ではなくGNSSを時刻源にする。通常デプロイ後に以下を実行する。
+Core・Mission/Debug bag・走行制御は事前に正常停止する。登録ではUGVを起動しない。
+
+```bash
+# Jetsonホスト。前提: pm_config、pm_control、pm_robot_manager、pm_recording、pm_bringupを反映・build済み。
+sudo bash ~/patasmonkey_ws/scripts/install_jetson_gnss_startup.sh
+```
+
+起動順はGNSS UTC取得→Core/センサ/VO/記録/ODrive接続→方位・VO初期化と
+記録安定化→新しい中立指令確認→駆動許可。方位初期化は車輪静止を使うので、
+ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中はIDLEを維持する。
+
+- GNSS bootstrapは`pm_config/config/ublox_f9p.yaml`のdeviceとuart1.baudrateを読む。
+  Coreより前にUARTを一時所有し、UBX NAV-PVTの日時有効flag・UTC確定・精度100 ms以内を
+  確認する。異なる3 epochが単調時計と整合して進んだ後、OSへUTCを設定してポートを閉じる。
+  RTK FIXは日時判定の条件ではない。衛星からUTCが確定するまで待機する。
+- システム時計とROS stampはUTC/Unix時刻。表示だけ`Asia/Tokyo`（JST）にする。
+  秒数に9時間を加算しない。PPS同期ではなく、UART転送等の遅延が残る。
+- 未設定RTCによる上書きと、起動後のNTPによる時刻stepを避けるため、登録時に
+  NVIDIAのboot RTC復元を無効化し、systemd-timesyncdを停止・disableする。
+  GNSS確認が済む前にCoreは始まらず、衛星が受からなければ操縦も開始しない。
+- bagのExecStartPreは同じbootのGNSS設定証拠と時刻整合を確認するとNTP待ちを省略する。
+- VOは既存のjerk待ちを維持する。車体を静止させ方位初期化がREADYになるのを待ち、
+  短いjerkを加える。VOの初期化成功を偽装したり、動かして初期化するために
+  モーターを先に許可したりはしない。jerkがなければ待機が続く。
+- `/pm/startup/status`（String JSON）に待機理由、`/pm/startup/ready`（Bool）に許可を1 Hz通知。
+  方位READY、OpenVINS healthがinitialized/running、新鮮なVO/local odometryが必要。
+- `config/startup_readiness.yaml`で記録安定化5秒、書込み停滞上限3秒、状態鮮度3秒、
+  odometry鮮度1秒、必須記録topicを設定できる。標準設定では画像4系統、OAK IMU、WIT IMU、
+  camera_info、wheel odometry、motor_state、VO/local odometry、navpvt、fix、TFの
+  writer件数が全て増えていることも必要。
+- writerの1 Hz `writer_progress.yaml`と実bagサイズを確認し、起動ID変更・記録停止・
+  必須topic停止・書込み停滞では安定期間をリセットして許可を取り消す。
+  fsync/電源断耐性や個々の画像内容の正しさを保証するものではない。最終保存検証は従来どおり。
+- 準備完了後、スティック中立のままenableボタンを押して新しい中立指令を送る。
+  その後に操縦する。準備完了だけで保持済みのスティック入力を再生しない。
+  bag停止や初期化状態喪失では走行出力をゼロ/IDLEへ戻す。再許可後も新しい中立が必要。
+  GUIのCoreだけの再開にbag/走行unitは自動連動しないため、それぞれ開始する。
+
+変更は開発PC側のソース。実機反映・電源投入・衛星取得・jerk・非駆動受入試験は別途必要。
+GNSS未接続・モーター給電OFFでは条件を満たせないことが正常動作となる。
+登録前設定とNTP状態は`/var/backups/pm-gnss-startup/`へ保存する。
+時刻源をGNSSから戻す場合は、Core/記録を止めてdrop-inを復元してからNTP等を再設定する。
+稼働中のROS時計をstepさせない。
+
+### 旧RTC/NTP方式（GNSS起動と併用しない）
+
+旧RTC方式を明示選択するJetsonでは、通常のunit登録に加えて
+`sudo bash scripts/install_jetson_clock.sh`を実行する。これはUGVを起動しない。
+既存のCore・bag・走行制御を正常停止した状態で登録する。
+
+- NVIDIAのRTC復元をdrop-inで検証付きに置換する。未設定（2020年未満）や
+  最後の保存時刻より古いバックアップRTCからsystem時計を巻き戻さない。
+- NTP同期済み時刻だけをバックアップRTCへ初回・60秒ごと・shutdown時に保存する。
+  RTC番号は固定せずdriver名から識別し、UTCとして扱う。
+- CoreとMission bagは`pm-clock-ready.service`を待つ。NTP同期済み、または
+  妥当なバックアップRTCとsystem時計が一致した場合に起動する。
+  90秒以内に確認できなければ起動を失敗させ、古い保存時刻を実時刻と見なさない。
+- 完全な電源断後にもRTCが進むことがオフライン起動の前提。保持しない場合は
+  バックアップ電源の点検が必要で、ソフトウェアだけでは電源OFF期間を補えない。
+  年や保存時刻との比較は妥当性検査であり、RTCの精度を保証する校正ではない。
+
+登録後は、まず非駆動の条件でboot・電源断後のRTC保持を検証する。
+RTCもNTPも使えない場合は、回線を復旧してから
+`sudo systemctl restart pm-clock-ready.service`で時刻準備を再確認する。
+Core・bag・走行制御の再開はそれぞれ明示操作が必要であり、準備確認だけでは再開しない。
+drop-inとhelperの元の状態は`/var/backups/pm-rtc-clock/`へ保存する。
 
 Mission/Debug unitは`systemd-timesyncd.service`による保存時計の復元後に、
 `wait_bag_clock`をExecStartPreで実行します。NTP同期を最大45秒待ち、未同期でも
@@ -134,8 +202,8 @@ GUI側は`pm_gui`を反映する。開発PCのmockでは実機やsystemdを操�
 ### ネットワークなしでの起動・操縦・記録
 
 1. F710のUSB受信機をJetsonへ接続し、スティックを中立にして電源を入れる。
-2. bootでCore・Mission bag・走行制御が開始する。ODrive接続後の新しい中立指令を
-   受けるまで出力を許可しない。GUIのSTART操作は不要。
+2. GNSS方式ではUTC確定後にCore・Mission bag・走行制御が開始する。初期化と記録安定化、
+   ODrive接続後の新しい中立指令を確認するまで出力を許可しない。GUIのSTART操作は不要。
 3. 通常操縦は既存のenableボタン（番号4）を押してスティックを操作する。
    Turboボタン（番号1）も既存設定どおり有効。物理配置はF710のモード設定に依存する。
 4. ゲームパッド指令が0.3秒以上途絶えた場合は既存処理で停止する。

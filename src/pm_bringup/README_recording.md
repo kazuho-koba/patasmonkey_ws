@@ -20,7 +20,10 @@ topic座標の違い、採用ground画素の分布解析、厳格閾値の再処
 `pm_core.launch.py`はセンサ、motor/vehicle interface、teleop、localization、
 perceptionを起動します。`mission_bag.launch.py`は上位の観測・オンライン状態・
 指令/安全履歴、`debug_bag.launch.py`は再計算可能な派生表示だけを記録します。
-coreとrecorderの停止は独立です。**bagを止めても車両制御は止まりません。**
+coreとrecorderは別processです。新しい`pm_drive.launch.py`では、Mission bagの
+安定記録を操縦条件にするため、**bag停止や記録途絶で走行許可を取り消します**。
+旧単体vehicle launchでは`require_startup_ready:=false`が既定で従来動作を維持します。
+GNSS時刻・初期化待ちの詳細は[Robot Manager README](../pm_robot_manager/README.md)を参照してください。
 
 旧`pm_bag_global_localization.launch.py`は従来の一括記録・既存引数を維持します。
 旧launchと新coreを同時に起動しないでください。実装共通部分は`stack_launch.py`です。

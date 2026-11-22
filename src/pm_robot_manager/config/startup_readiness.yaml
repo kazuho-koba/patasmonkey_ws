@@ -1,0 +1,28 @@
+startup_readiness:
+  ros__parameters:
+    # 同じbag起動IDで、少なくともこの秒数だけファイル増加が継続してから操縦許可。
+    bag_stable_sec: 5.0
+    # writerのchunk flush間隔を許容する上限。超えた場合は安定期間を最初から数える。
+    bag_max_write_gap_sec: 3.0
+    # 方位/VO health/recorder statusの受信鮮度と、odom受信・headerの鮮度上限[s]。
+    status_timeout_sec: 3.0
+    odom_timeout_sec: 1.0
+    bag_status_file: /home/nvidia/.ros/pm_robot_manager/mission_bag_status.json
+    # publisher存在だけでなく、このtopic全てのwriter件数が増えていることを確認。
+    # GNSS/モーター給電OFFの試験では許可されない。検証時も架空の観測で置換しない。
+    required_recorded_topics:
+      - /oak/depth/image_raw
+      - /oak/color/image_raw
+      - /oak/stereo/left/image_raw
+      - /oak/stereo/right/image_raw
+      - /oak/imu/data
+      - /oak/depth/camera_info
+      - /oak/color/camera_info
+      - /wit/imu
+      - /wheel/odometry
+      - /motor_state
+      - /ov_msckf/odomimu
+      - /odometry/local
+      - /navpvt
+      - /fix
+      - /tf

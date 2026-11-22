@@ -11,7 +11,8 @@ setup(
          ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml', 'README.md']),
         ('share/' + package_name + '/config',
-         ['config/robot_manager.yaml', 'config/control_dds_udp.xml']),
+         ['config/robot_manager.yaml', 'config/control_dds_udp.xml',
+          'config/startup_readiness.yaml']),
         ('share/' + package_name + '/systemd',
          ['systemd/pm-robot-manager.service',
           'systemd/pm-robot-manager.sudoers',
@@ -31,6 +32,7 @@ setup(
             'robot_manager = pm_robot_manager.robot_manager:main',
             'wait_bag_clock = pm_robot_manager.wait_bag_clock:main',
             'stop_bag_wait = pm_robot_manager.stop_bag_wait:main',
+            'startup_readiness = pm_robot_manager.startup_readiness:main',
         ],
     },
 )

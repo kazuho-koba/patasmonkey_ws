@@ -38,7 +38,7 @@ def make_control(alpha=1.0, yaw_cap=1.0):
     names = {'map_joy_twist_to_vehicle_twist', 'clamp', 'reset_motion_limits',
              'apply_motion_limits', 'motor_control', 'joy_state_callback', 'joy_speed_limit',
              'command_selector', 'cmd_vel_callback_joy', 'cmd_vel_callback', 'set_autonomy_enabled',
-             'publish_selected_cmd_vel'}
+             'publish_selected_cmd_vel', 'startup_ready_callback'}
     body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
     tree = ast.Module(body=[ast.ClassDef(name='Control', bases=[], keywords=[],
                                        body=body, decorator_list=[])], type_ignores=[])
@@ -372,3 +372,48 @@ def test_selector_rechecks_turbo_state_for_cached_twist():
     a.joy_state_callback(SimpleNamespace(buttons=[0, 0]))
     a.command_selector()
     assert captured == [(2.0, 2.0), (1.0, 1.0)]
+
+
+def test_startup_gate_blocks_activation_and_discards_old_neutral():
+    """接続済みでも初期化待ち中に励磁せず、許可後の新しい中立だけで許可する。"""
+    a = make_control()
+    a.get_logger = lambda: SimpleNamespace(info=lambda message: None,
+                                          error=lambda message: pytest.fail(message))
+    a.require_startup_ready = True
+    a._startup_ready = False
+    a._startup_ready_at = None
+    a._startup_stop_pending = False
+    a._drive_armed = False
+    a._emergency_stop_active = False
+    a.odrive_connected = True
+    a._connected_at = 0.
+    a._neutral_received_at = 0.
+    activated = []
+    a.left_motor.activate = lambda: activated.append('left')
+    a.right_motor.activate = lambda: activated.append('right')
+    a.command_selector()
+    assert activated == [] and a._neutral_received_at is None
+    a.startup_ready_callback(SimpleNamespace(data=True))
+    a.command_selector()
+    assert activated == []
+    a.cmd_vel_callback_joy(Twist())
+    a.command_selector()
+    assert activated == ['left', 'right'] and a._drive_armed
+
+
+def test_startup_heartbeat_loss_stops_and_revokes_autonomy():
+    """古い許可messageや記録監視停止を無期限に許可として保持しない。"""
+    a = make_control()
+    a.require_startup_ready = True
+    a._startup_ready = True
+    a._startup_ready_at = 0.
+    a._startup_stop_pending = False
+    a._drive_armed = True
+    a._neutral_received_at = 0.
+    a.now_ns = 4000000000
+    stopped = []
+    a.stop_motors = lambda: stopped.append(True) or True
+    a.command_selector()
+    assert stopped == [True]
+    assert not a._drive_armed and not a._autonomy_enabled
+    assert a._neutral_received_at is None

@@ -3,6 +3,7 @@ import os
 import subprocess
 import time
 from datetime import datetime
+from pm_robot_manager.gnss_clock import proof_ready
 
 
 def wait_clock(timeout, minimum_year, now=datetime.now, monotonic=time.monotonic,
@@ -14,6 +15,8 @@ def wait_clock(timeout, minimum_year, now=datetime.now, monotonic=time.monotonic
     """
     if synchronized is None:
         def synchronized():
+            if proof_ready():
+                return True
             try:
                 result = subprocess.run(
                     ['timedatectl', 'show', '--property=NTPSynchronized', '--value'],

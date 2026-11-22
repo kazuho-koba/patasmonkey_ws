@@ -1,4 +1,5 @@
 #include <fstream>
+#include <cstdio>
 #include <atomic>
 #include <iostream>
 #include <limits>
@@ -132,8 +133,32 @@ int main(int argc, char ** argv)
     std::thread monitor([&] {
       while (monitoring.load()) {
         if (samples.size() == 6000) {samples.pop_front(); ++evicted;}
-        samples.push_back({std::chrono::duration<double>(
-          std::chrono::steady_clock::now()-origin).count(), state->stats()});
+        const auto snapshot = state->stats();
+        const double elapsed = std::chrono::duration<double>(
+          std::chrono::steady_clock::now()-origin).count();
+        samples.push_back({elapsed, snapshot});
+        // Pythonの操縦準備監視が実際にwriterへ渡ったtopic別件数を確認できるよう、
+        // 既存の1 Hz監視threadで小さいYAMLだけを公開する。画像の追加購読・decode・
+        // コピーを避けるため、C++ writerが既に持つcounterをそのまま使う。
+        // 開始直後は出力directoryがまだない場合がある。失敗時は古い証拠を更新せず、
+        // 監視側が鮮度切れとして駆動を拒否する。subscriberのwrite処理ではI/Oしない。
+        if (snapshot.opened && !snapshot.closed) {
+          YAML::Emitter progress;
+          progress << YAML::BeginMap
+            << YAML::Key << "elapsed" << YAML::Value << elapsed
+            << YAML::Key << "error" << YAML::Value << snapshot.error
+            << YAML::Key << "written" << YAML::Value << snapshot.written
+            << YAML::Key << "topics" << YAML::Value << YAML::BeginMap;
+          for (const auto & entry : snapshot.topics) {
+            progress << YAML::Key << entry.first << YAML::Value << entry.second.written;
+          }
+          progress << YAML::EndMap << YAML::EndMap;
+          const auto path = storage.uri + "/writer_progress.yaml";
+          std::ofstream out(path + ".tmp");
+          out << progress.c_str();
+          out.close();
+          if (out) {std::rename((path + ".tmp").c_str(), path.c_str());}
+        }
         std::this_thread::sleep_for(std::chrono::seconds(1));
       }
     });

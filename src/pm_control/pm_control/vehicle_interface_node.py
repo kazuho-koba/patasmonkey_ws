@@ -209,6 +209,13 @@ class VehicleInterfaceNode(Node):
 
         # 走行用launchだけが中立インターロックを使用する。Core起動では本nodeを起動しない。
         self.declare_parameter('require_neutral_on_start', False)
+        # boot用launchだけが有効化する。旧単体起動の公開動作は維持する。
+        self.declare_parameter('require_startup_ready', False)
+        self.require_startup_ready = bool(self.get_parameter('require_startup_ready').value)
+        self._startup_ready = False
+        self._startup_ready_at = None
+        self._startup_stop_pending = False
+        self.create_subscription(Bool, '/pm/startup/ready', self.startup_ready_callback, 10)
         self.declare_parameter('vehicle_status_topic', '/pm/vehicle/status')
         # 実状態の追加USB読み取りは受入試験用。通常運用の負荷は変えない。
         self.declare_parameter('motor_state_diagnostics', False)
@@ -218,7 +225,8 @@ class VehicleInterfaceNode(Node):
         self._feedback_cache = FeedbackCache(float(self.get_parameter('motor_feedback_hz').value))
         timing_path = str(self.get_parameter('motor_polling_timing_csv').value)
         self._polling_timing = PollingTiming(timing_path) if timing_path else None
-        self.require_neutral = bool(self.get_parameter('require_neutral_on_start').value)
+        self.require_neutral = (bool(self.get_parameter('require_neutral_on_start').value)
+                                or self.require_startup_ready)
         self._drive_armed = not self.require_neutral
         self._emergency_stop_active = False
         self._neutral_received_at = None
@@ -482,9 +490,34 @@ class VehicleInterfaceNode(Node):
     def clamp(self, value, min_value, max_value):
         return max(min(value, max_value), min_value)
 
+    def startup_ready_callback(self, msg):
+        """初期化待ちに受けた古い中立を許可後に流用しない。許可は3秒で失効する。"""
+        if bool(msg.data) != self._startup_ready:
+            self._neutral_received_at = None
+        self._startup_ready = bool(msg.data)
+        self._startup_ready_at = time.monotonic()
+
     def command_selector(self):
         """check which command should be prioritized, from gamepad or autonomous driving software"""
         try:
+            if getattr(self, 'require_startup_ready', False):
+                if self._startup_stop_pending:
+                    self._startup_stop_pending = not self.stop_motors()
+                    self._neutral_received_at = None
+                    self._selected_cmd_vel = Twist()
+                    return
+                allowed = (self._startup_ready and self._startup_ready_at is not None
+                           and time.monotonic()-self._startup_ready_at <= 3.)
+                if not allowed:
+                    # エンコーダ取得は継続し方位初期化の静止確認に使うが、励磁しない。
+                    # 記録停止・監視node停止時もIDLEへ戻し、再許可後は新しい中立を要求。
+                    if self._drive_armed or self._startup_stop_pending:
+                        self._startup_stop_pending = not self.stop_motors()
+                    self._drive_armed = False
+                    self._neutral_received_at = None
+                    self._autonomy_enabled = False
+                    self._selected_cmd_vel = Twist()
+                    return
             if self._emergency_stop_active:
                 # モータ指令処理を通らない停止状態も、記録上はゼロとして示す。
                 self._selected_cmd_vel = Twist()
@@ -825,6 +858,9 @@ class VehicleInterfaceNode(Node):
             'armed': self._drive_armed and self.odrive_connected,
             'emergency_stop': self._emergency_stop_active,
             'autonomy_enabled': self._autonomy_enabled,
+            'startup_ready_required': self.require_startup_ready,
+            'startup_ready': (self._startup_ready and self._startup_ready_at is not None
+                              and time.monotonic()-self._startup_ready_at <= 3.),
         }
         # ODriveを所有する本ノード内でのみ実状態を読む。別プロセスから
         # USBを開くと競合するため、試験時だけ既存2 Hz通知に検証値を追加する。

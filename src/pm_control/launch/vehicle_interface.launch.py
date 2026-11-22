@@ -26,7 +26,9 @@ def generate_launch_description():
             str(vehicle_geometry_yaml),
             str(vehicle_control_yaml),
             {"require_neutral_on_start": ParameterValue(
-                LaunchConfiguration("require_neutral_on_start"), value_type=bool)},
+                LaunchConfiguration("require_neutral_on_start"), value_type=bool),
+             "require_startup_ready": ParameterValue(
+                LaunchConfiguration("require_startup_ready"), value_type=bool)},
         ],
         output="screen",
     )
@@ -42,6 +44,7 @@ def generate_launch_description():
     return LaunchDescription([
         # GUIの走行launchではtrue。既存の単体起動設定は変更しない。
         DeclareLaunchArgument("require_neutral_on_start", default_value="false"),
+        DeclareLaunchArgument("require_startup_ready", default_value="false"),
         vehicle_interface_node,
         shutdown_handler,  # Ensure proper cleanup when the node exits
     ])

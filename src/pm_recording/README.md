@@ -6,6 +6,12 @@ transportの受信callbackが次のIMU／EKF messageを取り込めるように�
 topic探索、型、CDR、受信時刻、購読QoS、MCAP、分割は標準経路のまま。
 topic登録／削除とmessageも同じFIFOで処理し、storageの競合を避ける。
 
+同期版`timing_recorder`と非同期版は、既存の監視threadから1 Hzで
+`<bag>/writer_progress.yaml`を一時ファイル経由で置換する。writerへ実際に保存した
+topic別件数と総件数、error、起動後の経過秒を含み、操縦前の記録安定化確認に使う。
+受信callbackでのファイルI/Oや画像の追加購読は行わない。保存中の件数は
+fsync完了や電源断耐性を保証せず、最終的なmetadata/件数整合検証を代替しない。
+
 ```bash
 # センサcoreが別途起動済みの状態で記録のみ開始する。
 ros2 launch pm_bringup mission_bag.launch.py \

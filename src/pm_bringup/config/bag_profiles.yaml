@@ -1,6 +1,10 @@
 # 上位/下位分類レポート（20261001_233636）に基づく記録対象。
 # 未発行topicはrosbagのdiscoveryで後から接続する。名前の変更はここに集約する。
 mission:
+  # 実機の操縦開始条件・待機理由も観測と対応付けて残す。
+  - /pm/startup/status
+  - /pm/startup/ready
+  - /pm/vehicle/status
   - /oak/stereo/left/image_raw
   - /oak/stereo/right/image_raw
   - /oak/color/image_raw
