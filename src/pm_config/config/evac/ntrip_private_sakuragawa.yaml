@@ -1,0 +1,20 @@
+ntrip_client_node:
+  ros__parameters:
+    # 茨城県桜川市本木：根本土地家屋調査士事務所の公開固定基地局。
+    # 2026-11-12に空文字Basic認証・GGAなしでRTCMの受信とCRC正常を確認。
+    host: "ntrip1.bizstation.jp"
+    port: 2101
+    mountpoint: "E8B5A0C6"
+    username: ""
+    password: ""
+    rtcm_topic: "/rtcm"
+    reconnect_sec: 5.0
+
+    # 固定局の補正はGGAなしで受信可能。UGVの概略位置の送信を無効にする。
+    send_gga: false
+    gga_interval_sec: 5.0
+    gga_source: "fix_with_fallback"
+
+    fallback_gga_latitude: 36.284392
+    fallback_gga_longitude: 140.129766
+    fallback_gga_altitude: 150.0

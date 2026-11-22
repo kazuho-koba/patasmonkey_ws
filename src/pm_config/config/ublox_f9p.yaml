@@ -8,7 +8,11 @@ ublox_gps_node:
                                 # Manager, Antenna, and Logging Configuration
       device: 4                 # Save to EEPROM
 
-    device: /dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_GNSS_receiver-if00
+    # GNSS基板のUART1に接続したCP2102N変換器の固有serialで指定する。
+    # ttyUSB番号は再接続で変わるため使用しない。変換器交換時はby-id名を更新する。
+    device: /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_e0b24bfdfd92f01193bead49767874a9-if00-port0
+    # 従来のGNSS内蔵USBへ戻す場合の接続先。
+    # device: /dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_GNSS_receiver-if00
     frame_id: gps_link
     rate: 1.0                   # in Hz
     nav_rate: 1                 # [# of measurement cycles], recommended 1 Hz, may
@@ -31,11 +35,13 @@ ublox_gps_node:
       min_dur: 300              # Survey-In Minimum Duration [s]
       acc_lim: 3.0              # Survey-In Accuracy Limit [m]
 
-    # この2ブロックを一旦無効化
-    # uart1:
-    #   baudrate: 19200           # C94-M8P specific
-    #   in: 32                    # RTCM 3
-    #   out: 0                    # No UART out for rover
+    # 2026-11-22の読み取り専用CFG-PRT照会でUART1・38400 baudを確認。
+    # ドライバ既定9600 baudを避け、入出力maskも受信機から読んだ値を保持する。
+    # UBX双方向通信と、NTRIP補正を受信機へ送るRTCM3入力を有効にする。
+    uart1:
+      baudrate: 38400
+      in: 99
+      out: 35
 
     # gnss:
     #   glonass: true             # Supported by C94-M8P

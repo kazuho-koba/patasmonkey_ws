@@ -32,6 +32,14 @@ class IndependentObstacles:
         self.cells={};self.origin=np.zeros(2);self.last_stamp=-1
         self.counters=dict(hits=0,cleared=0,overflow=0)
 
+    def _clear_support_valid(self, features, row, col):
+        """解除用の周辺観測条件。通常運用は従来の３指標全成立を維持する。
+
+        オフライン試験ではこの判定だけを差し替える。点数、最小z、最大相対高さ、
+        N観測窓や新しい危険の即時反映は共通処理に残し、比較条件を混ぜない。
+        """
+        return all(np.isfinite(features[k][row,col]) for k in ('slope_deg','roughness','step_height'))
+
     def retention_window(self, center, yaw):
         """保持領域と、それを包むodom軸固定の配列範囲を撮像時刻のposeから求める。
 
@@ -135,7 +143,7 @@ class IndependentObstacles:
             good=(count[slot]>=max(self.min_points,int(np.ceil(self.count_ratio*state['points'])))
                   and np.isfinite(maximum[slot])
                   and abs(low[slot]-state['ground'])<=self.ground_tolerance
-                  and all(np.isfinite(f[k][iy,ix]) for k in ('slope_deg','roughness','step_height')))
+                  and self._clear_support_valid(f,iy,ix))
             current=max(0.,float(maximum[slot])) if good else None
             state['lows'].append(current)
             if len(state['lows'])<self.window:continue

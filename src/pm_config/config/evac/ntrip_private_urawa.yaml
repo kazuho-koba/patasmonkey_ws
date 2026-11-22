@@ -9,7 +9,7 @@ ntrip_client_node:
     reconnect_sec: 5.0
 
     # RTK-GNSS基準局に自身の概略位置を送付するかどうか？（送付することで、それに応じた適切なRTK信号の提供を受ける）
-    send_gga: true
+    send_gga: false
     gga_interval_sec: 5.0
     gga_source: "fix_with_fallback"
 

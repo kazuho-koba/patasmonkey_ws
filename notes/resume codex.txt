@@ -1,0 +1,3 @@
+tmux new-session -A -s patasmonkey-codex -c ~/Projects/patasmonkey_ws
+
+codex resume --cd ~/Projects/patasmonkey_ws --add-dir ~/ros2_ws
