@@ -342,10 +342,12 @@ class OperatorWindow(QMainWindow):
         elif state == 'RUNNING':
             text, action, background = '■  STOP ROBOT CORE', 'stop', PALETTE['red']
         elif state == 'ERROR':
-            text, action, background = '↻  RETRY START ROBOT CORE', 'start', PALETTE['yellow']
-        elif state in ('STARTING', 'STOPPING'):
-            verb = 'STARTING' if state == 'STARTING' else 'STOPPING'
-            text, action, background = '…  {} ROBOT CORE'.format(verb), None, PALETTE['yellow']
+            # エラー時に開始予約が残っている可能性があるため、再STARTより先に停止確認。
+            text, action, background = '■  CONFIRM STOP ROBOT CORE', 'stop', PALETTE['yellow']
+        elif state == 'STARTING':
+            text, action, background = '■  CANCEL START ROBOT CORE', 'stop', PALETTE['yellow']
+        elif state == 'STOPPING':
+            text, action, background = '…  STOPPING ROBOT CORE', None, PALETTE['yellow']
         else:
             text, action, background = 'ROBOT CORE STATUS UNKNOWN', None, PALETTE['panel']
         self._core_action = action

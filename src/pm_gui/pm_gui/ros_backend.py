@@ -690,7 +690,7 @@ class RosBackend(Node):
         return response
 
     def _mock_stop(self, _request, response):
-        if self._mock_state in ('STARTING', 'STOPPING'):
+        if self._mock_state == 'STOPPING':
             response.success, response.message = False, '遷移中です'
         elif self._mock_state == 'STOPPED':
             response.success, response.message = True, '既にSTOPPEDです'

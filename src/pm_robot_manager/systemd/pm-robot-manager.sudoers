@@ -1,4 +1,6 @@
 # Robot Managerから操作するunitをCoreと2種類のbag recorderに限定する。
+# GNSS依存待ちの開始jobを一括取消する。対象unit名と順序を固定し、任意unitは許可しない。
+nvidia ALL=(root) NOPASSWD: /usr/bin/systemctl stop --no-block pm-vehicle-control.service pm-debug-bag.service pm-mission-bag.service start-pm.service
 nvidia ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block start-pm.service
 nvidia ALL=(root) NOPASSWD: /usr/bin/systemctl stop start-pm.service
 nvidia ALL=(root) NOPASSWD: /usr/bin/systemctl is-active start-pm.service

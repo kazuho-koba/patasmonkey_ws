@@ -97,6 +97,12 @@ Docker imageには`fonts-noto-cjk`を含め、Qtの標準fontにNoto Sans CJK JP
 
 mission/debugの記録開始・停止はLaptop上ではなく、JetsonのRobot Manager経由で各bag launch unitへ依頼します。Mission bagの自動開始はJetsonのboot時のみです。GUIからCoreを起動してもMission/DebugはOFFのままで、各記録ボタンから個別に開始します。状態、Jetson上の出力先、経過時間、Jetson側の空き容量をManager statusから表示します。GUIを閉じてもCoreとbagは継続します。
 
+CoreのSTARTING中はボタンが`CANCEL START ROBOT CORE`となり、GNSS待ちも取消できる。
+ERRORでは`CONFIRM STOP ROBOT CORE`で停止確認してから再STARTする。
+開始タイムアウト（既定60秒）後は、GNSSを後から取得しても自動で再開しない。
+この保護には更新済みRobot Managerと、Jetsonのunit/sudoers再登録も必要。
+詳細は[Robot Manager README](../pm_robot_manager/README.md)を参照する。
+
 bag停止ではManagerがrecorderの停止serviceへ要求を送り、recorderがSIGINTをrosbagへ転送します。recorderは`metadata.yaml`の存在と`ros2 bag info`の成功を`completion.json`へ記録します。Managerは保存検証の後にsystemd bag unitを停止し、Core停止要求時はMission/Debug両方の確認後にCore unitを停止します。確認できない場合はbag unitを停止せず、Core停止も中断します。systemdからbag unitを直接停止した場合も、ExecStop helperが同じsystemd invocation IDのstatus fileとcompletionを照合し、保存確認後にだけunit停止へ進みます。検証失敗時は待機を続け、`TimeoutStopSec=infinity`と`SendSIGKILL=no`でsystemdの強制killを無効にします。
 
 Robot ManagerのROS interface、systemd unitの関係、Jetsonへの配置手順は`pm_robot_manager` package内のREADMEを参照してください。

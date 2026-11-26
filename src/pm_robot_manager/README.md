@@ -51,6 +51,34 @@ boot時はmulti-user.targetからManager、Core、Mission bag、走行制御を�
 
 初回配置やunit更新はJetson上で別途実施します。このrepository内のunit template変更だけでは稼働中Jetsonへ反映されません。
 
+### GUI開始の取消と遅延起動防止
+
+GUIからのCore STARTは`startup_timeout_sec`（既定60秒）以内にactiveを確認する。
+GNSS依存待ちでinactiveのままでもsystemdのstart jobがあればSTARTINGと表示する。
+GUIのCANCEL START、開始失敗、タイムアウト時は、Core・走行・Mission/Debugの
+所有unitへ一括の`stop --no-block`を送り、開始予約の消失とunit停止を確認する。
+既存bagが稼働中ならExecStopの正常保存を待ち、強制終了はしない。
+取消の停止確認は`shutdown_timeout_sec`を使い、確認不能なら再STARTを拒否して
+STOPの再実行を要求する。正常取消ではUGVの開始予約を残さず、GNSS時刻取得自体は続く場合がある。
+
+加えてCore・走行・Mission/DebugのExecConditionが、同じbootの起動許可tokenを確認する。
+GUIの開始許可は期限付きで、取消時はsystemd stop送信より先に失効させる。
+Coreのactiveを確認した後だけ、独立bag/走行開始用の継続許可へ切り替える。
+これにより、取消命令が通信・権限エラーになった場合や、Managerが待機中に終了した場合も、
+取消済み・期限切れの要求で後からCoreを起動しない。
+
+tokenは`~/.ros/pm_robot_manager/core_start_authorization.json`へatomicに保存する。
+破損は起動拒否とし、手動削除で復帰させずGUIのSTOP確認→明示STARTを使う。
+boot IDが変われば過去のGUI取消は引き継がず、次回bootの既定自動起動は維持する。
+新しいGUI START、または`/pm/robot_manager/start`による明示STARTが必要であり、
+取消後に単に`systemctl start`だけを実行しても同じbootの許可は復活しない。
+
+**この保護にはコードのbuildだけでなく、unitとsudoersの再登録が必要。**
+Jetson側でCore・bag・走行を正常停止してから
+`sudo bash scripts/install_robot_manager_systemd.sh`を実行する。
+既存のGNSS drop-inは保持するので、GNSS登録済みならその再登録は不要。
+GUI側もpm_guiを反映する。今回の検証は開発PCの模擬systemdであり、実機の停止/起動試験は未実施。
+
 ### GNSS時刻・初期化・記録安定化を待つ起動（推奨構成）
 
 今回の実機起動はRTC方式ではなくGNSSを時刻源にする。通常デプロイ後に以下を実行する。

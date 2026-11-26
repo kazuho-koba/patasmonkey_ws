@@ -15,6 +15,7 @@ from ament_index_python.packages import get_package_share_directory
 from rclpy.node import Node
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
+from pm_robot_manager.start_authorization import write_token
 
 
 class RobotManager(Node):
@@ -94,6 +95,11 @@ class RobotManager(Node):
         self._vehicle_unit_state = 'unknown'
         self._operation = None
         self._operation_targets = set()
+        # STOPは開始workerを新しく並列起動せず、既存workerへ取消を通知する。
+        self._core_start_cancel = threading.Event()
+        self._core_start_cancel_unconfirmed = False
+        self._job_cache = set()
+        self._job_cache_at = None
         self._monitor_running = False
 
         self._publisher = self.create_publisher(
@@ -158,6 +164,31 @@ class RobotManager(Node):
             raise RuntimeError('systemctl process起動失敗: {}: {}'.format(
                 ' '.join(command), error)) from error
 
+    def _queued_start_components(self, refresh=False):
+        """inactiveでもGNSS依存待ちのstart jobがあればSTARTINGとして扱う。
+
+        list-jobsは読取り専用でsudo不要。0.5秒だけ共有cacheし、各unitの1 Hz監視で
+        同じ照会processを繰り返さない。取消確認時はcacheを使わない。
+        """
+        now = time.monotonic()
+        with self._lock:
+            if not refresh and self._job_cache_at is not None and now-self._job_cache_at < 0.5:
+                return set(self._job_cache)
+        result = subprocess.run(
+            ['systemctl', 'list-jobs', '--no-legend', '--no-pager', '--plain'],
+            capture_output=True, text=True, timeout=5, check=False)
+        if result.returncode != 0:
+            raise RuntimeError('systemd開始予約を照会できません: '+result.stderr.strip())
+        units = {unit: key for key, unit in self.units.items()}
+        jobs = set()
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if len(fields) >= 4 and fields[1] in units and fields[2] == 'start':
+                jobs.add(units[fields[1]])
+        with self._lock:
+            self._job_cache, self._job_cache_at = jobs, now
+        return set(jobs)
+
     def _unit_state(self, component):
         # 読み取りだけの一時的なprocess起動失敗・timeoutで走行開始を取消さない。
         # start/stopは再発行せず、状態照会だけを最大3回、0.25秒間隔で試す。
@@ -170,6 +201,8 @@ class RobotManager(Node):
                     raise
                 time.sleep(0.25)
         state = result.stdout.strip()
+        if state == 'inactive' and component in self._queued_start_components():
+            state = 'activating'
         if component == 'vehicle':
             with self._lock:
                 self._vehicle_unit_state = state or 'unknown'
@@ -238,6 +271,7 @@ class RobotManager(Node):
                 },
                 'recordings': recordings,
                 'operation': self._operation or '',
+                'start_cancellation_unconfirmed': self._core_start_cancel_unconfirmed,
                 'stamp_unix_sec': now,
             }
         return json.dumps(payload, ensure_ascii=False)
@@ -309,8 +343,12 @@ class RobotManager(Node):
                 elif unit_state == 'unknown':
                     error = 'systemd unit状態を取得できません'
                 with self._lock:
+                    if component == 'core' and self._core_start_cancel_unconfirmed:
+                        state = 'ERROR'
+                        error = self._errors['core'] or '開始予約の取消を確認できません。STOPを再実行してください'
                     # 状態照会中に走行workerが開始した場合も、WAITを古い観測で上書きしない。
-                    if component == 'vehicle' and self._vehicle_operation is not None:
+                    if self._operation is not None or (
+                            component == 'vehicle' and self._vehicle_operation is not None):
                         continue
                     self._set_component(component, state, error)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -372,6 +410,8 @@ class RobotManager(Node):
                     self._operation or 'vehicle '+str(self._vehicle_operation))
                 return False
             self._operation = operation
+            if operation == 'start_core':
+                self._core_start_cancel.clear()
             self._operation_targets = set(transitions)
             for component, state in transitions.items():
                 self._states[component] = state
@@ -385,6 +425,10 @@ class RobotManager(Node):
     def _start_request(self, _request, response):
         with self._lock:
             state = self._states['core']
+            if self._core_start_cancel_unconfirmed:
+                response.success = False
+                response.message = '開始予約の取消を確認できていません。先にCore STOPを再実行してください'
+                return response
         if state == 'RUNNING':
             response.success, response.message = True, 'Robot Coreは既にRUNNINGです'
             return response
@@ -393,12 +437,17 @@ class RobotManager(Node):
 
     def _stop_request(self, _request, response):
         with self._lock:
+            if self._operation == 'start_core':
+                # START要求の直後でも受付ける。workerはstart送信前/待機中/成功直前に
+                # 同じEventを確認し、最後は必ずsystemdの開始予約を取消してから終了する。
+                self._core_start_cancel.set()
+                self._states['core'] = 'STOPPING'
+                response.success = True
+                response.message = 'Core開始の取消要求を受け付けました'
+                return response
             core_state = self._states['core']
             bag_states = {p: self._states[p] for p in (*self.PROFILES, 'vehicle')}
-        if core_state == 'STOPPED' and all(
-                state == 'STOPPED' for state in bag_states.values()):
-            response.success, response.message = True, 'Coreとbagは既にSTOPPEDです'
-            return response
+        # 状態表示がSTOPPEDでも依存待ちjobが存在し得る。明示STOPは省略しない。
         transitions = {'core': 'STOPPING'}
         for profile, state in bag_states.items():
             if state in ('RUNNING', 'STARTING', 'STOPPING'):
@@ -556,12 +605,97 @@ class RobotManager(Node):
         return response
 
     def _start_core(self):
-        result = self._systemctl(
-            'start', '--no-block', self.units['core'], timeout=10.0)
+        try:
+            with self._lock:
+                if self._core_start_cancel.is_set():
+                    raise RuntimeError('Core開始を取り消しました')
+                write_token(True, self.startup_timeout)
+            result = self._systemctl(
+                'start', '--no-block', self.units['core'], timeout=10.0)
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip() or 'Coreのsystemctl startに失敗しました')
+            self._wait_for_unit('core', 'active', self.startup_timeout)
+            with self._lock:
+                if self._core_start_cancel.is_set():
+                    raise RuntimeError('Core開始を取り消しました')
+                # Core開始が確認できた後の独立bag/走行STARTは、元の60秒を超えても
+                # 許可する。取消時にはこの許可も同じboot内で失効させる。
+                write_token(True, running=True)
+                self._set_component('core', 'RUNNING', '')
+        except Exception as start_error:
+            # systemctl呼出し自体のtimeoutも「受付けられなかった」とは断定できない。
+            # GNSSを後で取得しても起動しないよう、必ずjobを取り消して停止を確認する。
+            try:
+                self._cancel_core_start_jobs()
+            except Exception as cancel_error:
+                raise RuntimeError('Core開始失敗: {}; 取消確認失敗: {}'.format(
+                    start_error, cancel_error)) from start_error
+            raise
+
+    def _cancel_core_start_jobs(self):
+        """Coreと、それに続いて起動し得る所有unitを同じtransactionでSTOPする。
+
+        stop --no-blockはinactiveのunitに残るstart jobも取消す。SIGKILLは使わず、
+        稼働済みbagは既存ExecStopの保存待ちを維持する。停止確認できなければ
+        次のSTARTを禁止したままにし、成功と誤認しない。
+        """
+        with self._lock:
+            self._core_start_cancel_unconfirmed = True
+        # STOPの送信前にExecCondition側も拒否する。root権限やDBusの不調でstopが
+        # 失敗しても、依存待ちが後で解除されたCoreを実行させない。
+        token_error = None
+        try:
+            write_token(False)
+        except OSError as exc:
+            token_error = exc
+        never_started = {}
+        try:
+            queued = self._queued_start_components(refresh=True)
+            for profile in self.PROFILES:
+                if profile in queued and self._systemctl('is-active', self.units[profile]).stdout.strip() == 'inactive':
+                    never_started[profile] = self._execution_stamp(profile)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            # 証拠収集の失敗をSTOP送信の妨げにしない。証明できないbagは取消済みとしない。
+            never_started = {}
+        result = self._systemctl('stop', '--no-block',
+            self.units['vehicle'], self.units['debug'], self.units['mission'], self.units['core'])
         if result.returncode != 0:
-            raise RuntimeError(result.stderr.strip() or 'Coreのsystemctl startに失敗しました')
-        self._wait_for_unit('core', 'active', self.startup_timeout)
-        self._set_component('core', 'RUNNING', '')
+            raise RuntimeError(result.stderr.strip() or 'Core開始予約の取消に失敗しました')
+        deadline = time.monotonic()+self.shutdown_timeout
+        while True:
+            jobs = self._queued_start_components(refresh=True)
+            states = {key: self._unit_state(key) for key in self.units}
+            if not jobs and all(state in ('inactive', 'failed') for state in states.values()):
+                for profile, before in never_started.items():
+                    if states[profile] == 'inactive' and self._execution_stamp(profile) == before:
+                        # start jobが待っていただけでExecStartは未実行。同じstampを確認し、
+                        # 途中で実行されたbagを「データなし」と誤認しない。
+                        with self._lock:
+                            self._recording_runtime[profile].update({
+                                'recorder_state': 'CANCELLED', 'output': '', 'verified': False,
+                                'cancelled_before_output': True, 'error': '',
+                                'started_at_unix_sec': None, 'stamp_unix_sec': time.time(),
+                            })
+                        self._set_component(profile, 'STOPPED', '')
+                if token_error is not None:
+                    raise RuntimeError('unitは停止済みですが取消tokenを保存できません: '+str(token_error))
+                with self._lock:
+                    self._core_start_cancel_unconfirmed = False
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError('開始予約は取消要求済みですが、全unitの停止を確認できません: '+str(states))
+            time.sleep(.25)
+
+    def _execution_stamp(self, component):
+        """開始job取消の前後でExecStartが実行されていないことを読取りで証明する。"""
+        result = subprocess.run(
+            ['systemctl', 'show', self.units[component],
+             '--property=ExecMainStartTimestampMonotonic', '--value'],
+            capture_output=True, text=True, timeout=5, check=False)
+        value = result.stdout.strip()
+        if result.returncode != 0 or not value.isdecimal():
+            raise RuntimeError('unitの実行開始時刻を確認できません: '+self.units[component])
+        return int(value)
 
     def _start_bag(self, profile):
         if self._unit_state('core') != 'active':
@@ -587,6 +721,8 @@ class RobotManager(Node):
     def _wait_for_unit(self, component, expected, timeout_sec):
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
+            if component == 'core' and self._core_start_cancel.is_set():
+                raise RuntimeError('Core開始を取り消しました')
             state = self._unit_state(component)
             if state == expected:
                 return
@@ -882,6 +1018,8 @@ class RobotManager(Node):
             if operation == 'start_core':
                 self._start_core()
             elif operation == 'stop_core':
+                # GNSS待ちの開始予約は、bag保存待ちより先に取り消す。
+                self._cancel_core_start_jobs()
                 # bag保存で時間がかかっても先に走行を不許可にする。
                 self._stop_vehicle()
                 # recorderがcompletion.jsonまで書き終えたことを確認してからCoreを止める。
@@ -921,8 +1059,22 @@ class RobotManager(Node):
                     self._errors[component] = str(exc)
         finally:
             with self._lock:
-                self._operation = None
-                self._operation_targets = set()
+                # 成功直前にSTOPが来た競合でも、worker終了後に開始を残さない。
+                retry_stop = operation == 'start_core' and self._core_start_cancel.is_set()
+                if not retry_stop:
+                    # 取消確認とworker所有権解放を同じlock内で行う。間にSTOPが入り、
+                    # Eventだけ設定されたまま誰も処理しない隙間を作らない。
+                    self._operation = None
+                    self._operation_targets = set()
+            if retry_stop:
+                try:
+                    self._cancel_core_start_jobs()
+                    self._set_component('core', 'STOPPED', '')
+                except Exception as exc:
+                    self._set_component('core', 'ERROR', '開始取消を確認できません: '+str(exc))
+                with self._lock:
+                    self._operation = None
+                    self._operation_targets = set()
 
     def _safe_unit_state(self, component):
         try:

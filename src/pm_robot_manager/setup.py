@@ -33,6 +33,7 @@ setup(
             'wait_bag_clock = pm_robot_manager.wait_bag_clock:main',
             'stop_bag_wait = pm_robot_manager.stop_bag_wait:main',
             'startup_readiness = pm_robot_manager.startup_readiness:main',
+            'check_start_authorization = pm_robot_manager.start_authorization:main',
         ],
     },
 )
