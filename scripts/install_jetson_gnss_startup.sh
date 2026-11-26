@@ -3,6 +3,13 @@
 # 正版は開発PCのソース。Jetsonへ通常デプロイ/build後にrootで登録する。
 set -euo pipefail
 [[ "$EUID" -eq 0 ]] || { echo 'sudoで実行してください' >&2; exit 1; }
+# systemdのrootサービスはnvidiaの~/.localを参照しない。登録前に同じsystem Pythonの
+# 依存を確認し、設定変更後のimport失敗でCoreを起動不能にしない。-Iで個人環境を除外する。
+if ! /usr/bin/python3 -I -c 'import serial; import yaml'; then
+    echo 'GNSS起動サービス用のsystem Python依存が不足しています。登録は行いません。' >&2
+    echo 'sudo apt-get install python3-serial python3-yaml を実行してから再登録してください。' >&2
+    exit 1
+fi
 startup_workspace="${1:-/home/nvidia/patasmonkey_ws}"
 for unit in start-pm.service pm-mission-bag.service pm-vehicle-control.service; do
     state="$(systemctl is-active "$unit" || true)"

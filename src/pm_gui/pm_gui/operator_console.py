@@ -165,8 +165,8 @@ class OperatorWindow(QMainWindow):
         right_panels.addWidget(self.localization_panel)
         right_panels.addWidget(right_utility)
         right_panels.setStretchFactor(0, 1)
-        right_panels.setStretchFactor(1, 1)
-        right_panels.setSizes([2, 1])
+        # ウィンドウ拡大時の余白もGNSS側へ配分する。操作パネルの最小寸法はQtに従う。
+        right_panels.setStretchFactor(1, 0)
 
         dashboard = QSplitter(Qt.Horizontal)
         dashboard.setChildrenCollapsible(False)
@@ -208,7 +208,9 @@ class OperatorWindow(QMainWindow):
         self._set_split_ratio(self._dashboard_splitter, (3, 2))
         self._set_split_ratio(self._left_splitter, (3, 1))
         self._set_split_ratio(self._telemetry_splitter, (1, 3, 4))
-        self._set_split_ratio(self._right_splitter, (2, 1))
+        # 右下へ非zeroの最小要求を渡すと、QtがminimumSizeHintまで補正する。
+        # 手動ドラッグで右下を縮めた限界と同じ位置を、初回表示時だけ指定する。
+        self._right_splitter.setSizes([max(1, self._right_splitter.height()), 1])
 
     def _open_bag_inspector(self):
         """Consoleと独立した検査画面を開く。解析自体は画面内で明示要求する。"""

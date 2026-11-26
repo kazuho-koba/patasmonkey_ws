@@ -86,6 +86,7 @@ Core・Mission/Debug bag・走行制御は事前に正常停止する。登録�
 
 ```bash
 # Jetsonホスト。前提: pm_config、pm_control、pm_robot_manager、pm_recording、pm_bringupを反映・build済み。
+sudo apt-get install python3-serial python3-yaml
 sudo bash ~/patasmonkey_ws/scripts/install_jetson_gnss_startup.sh
 ```
 
@@ -122,6 +123,8 @@ ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中�
 
 変更は開発PC側のソース。実機反映・電源投入・衛星取得・jerk・非駆動受入試験は別途必要。
 GNSS未接続・モーター給電OFFでは条件を満たせないことが正常動作となる。
+GNSS時刻serviceはrootの`/usr/bin/python3`で動くため、nvidiaの`pip --user`依存は使えない。
+登録時にsystem Pythonのserial/yamlを検査し、不足時は設定変更前に停止する。
 登録前設定とNTP状態は`/var/backups/pm-gnss-startup/`へ保存する。
 時刻源をGNSSから戻す場合は、Core/記録を止めてdrop-inを復元してからNTP等を再設定する。
 稼働中のROS時計をstepさせない。
