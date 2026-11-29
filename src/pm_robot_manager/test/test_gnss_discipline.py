@@ -134,3 +134,48 @@ def test_only_current_boot_bootstrap_is_accepted(tmp_path, monkeypatch):
     proof.write_text(json.dumps({
         'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}))
     assert gnss_discipline.bootstrap_exists()
+
+
+def test_permission_helper_sets_private_directories_and_socket(tmp_path):
+    """非特権テストでも同じ所有者へのchownとsocket mode変更を確認できる。"""
+    from pm_robot_manager.gnss_discipline_permissions import prepare, grant_input
+    runtime, state = tmp_path/'runtime', tmp_path/'state'
+    runtime.mkdir(mode=0o770)
+    state.mkdir(mode=0o770)
+    prepare(runtime, state, os.getuid(), os.getgid())
+    assert runtime.stat().st_mode & 0o777 == 0o700
+    assert state.stat().st_mode & 0o777 == 0o700
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as receiver:
+        receiver.bind(str(runtime/'navpvt.sock'))
+        grant_input(runtime, os.getuid(), os.getgid())
+        assert (runtime/'navpvt.sock').stat().st_mode & 0o777 == 0o600
+        assert (runtime/'navpvt.sock').stat().st_uid == os.getuid()
+
+
+def test_permission_helper_rejects_symlink_and_regular_file(tmp_path):
+    from pm_robot_manager.gnss_discipline_permissions import prepare, grant_input
+    runtime = tmp_path/'runtime'
+    runtime.mkdir(mode=0o700)
+    target = tmp_path/'target'
+    target.write_text('unchanged')
+    target.chmod(0o640)
+    (runtime/'navpvt.sock').symlink_to(target)
+    with pytest.raises(RuntimeError):
+        grant_input(runtime, os.getuid(), os.getgid())
+    assert target.stat().st_mode & 0o777 == 0o640
+    (runtime/'navpvt.sock').unlink()
+    (runtime/'navpvt.sock').write_text('not a socket')
+    with pytest.raises(RuntimeError):
+        grant_input(runtime, os.getuid(), os.getgid())
+    alias = tmp_path/'alias'
+    alias.symlink_to(runtime, target_is_directory=True)
+    with pytest.raises(OSError):
+        prepare(alias, runtime, os.getuid(), os.getgid())
+
+
+def test_permission_helper_fails_on_missing_input(tmp_path):
+    from pm_robot_manager.gnss_discipline_permissions import grant_input
+    runtime = tmp_path/'runtime'
+    runtime.mkdir(mode=0o700)
+    with pytest.raises(RuntimeError, match='timeout'):
+        grant_input(runtime, os.getuid(), os.getgid(), timeout=0)

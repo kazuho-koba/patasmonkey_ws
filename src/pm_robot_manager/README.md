@@ -282,6 +282,11 @@ GUI側は`pm_gui`を反映する。開発PCのmockでは実機やsystemdを操�
 （`ublox_msgs/msg/NavPVT`、約1 Hz）を受け、専用chronydへUnix datagramで渡す。
 UARTを追加で開かず、画像やIMUを購読せず、ROS bridgeに時計変更権限は与えない。
 chronydは起動直後にnvidiaへ降格し、時計調整権限を保持する。
+systemdが作るruntime/state directoryは起動前helperでnvidia所有・0700にする。
+chrony 3.5が降格前にrootで作るNAV-PVT入力socketは起動後helperでnvidia所有・0600にする。
+root:nvidia・0770のdirectoryではchronyc用socketの所有者検査を通らず、
+root所有・0755の入力socketにも非特権bridgeは書けないため、両方の設定が必要である。
+helperは登録時にroot所有の/usr/local/libexecへコピーし、起動前後だけ実行する。
 
 `config/chrony_gnss.conf`は外部NTP/RTCを使わず、`makestep`や`initstepslew`も
 指定しない。16秒の窓（`poll 4`）で毎秒サンプルを中央値フィルタに通し、時計の
@@ -316,6 +321,7 @@ UTC日時・fully resolved/確認flag・精度・年月日を確認し、異な�
 診断`/pm/clock/discipline`（`std_msgs/msg/String`、JSON、1 Hz）はMission bagに記録する。
 `feeding_chrony`はサンプル送信成功であり、時刻同期成立ではない。
 送信成功数、最後のサンプルからの単調時計経過秒、最後の時刻差[s]を出す。
+`chrony_unavailable`の場合は`socket_error`にOSの送信エラーも記録する。
 GNSS途絶時はchronyへの新規入力が止まり、chronyは過去に推定した周波数補正を維持する。
 起動時の`/pm/startup/clock`とbagの`_unsynced_`名は履歴として書き換えない。
 
@@ -374,7 +380,9 @@ CPU/メモリはこの2 unitを含む全計算系で後日実測する。現段�
 
 Foxyコンテナでpackageをbuild/sourceした後、専用domainで次を実行する。
 `gnss_discipline_smoke.py`はchrony 3.5の起動時確認のためrootで実行し、
-chronydをdeveloperへ降格する。`-x`を必ず指定するためOS時計は変更しない。
+chronydとROS bridgeの両方をdeveloperへ降格する。`-x`を必ず指定するためOS時計は変更しない。
+合成publisher（root）との異UID通信にSHM制約が混ざらないよう、試験内のROSはUDPを使う。
+`--reproduce-old-permissions`を追加すると旧所有者設定の拒否を再現する。
 本番unitや実機センサは起動しない。
 
 ```bash

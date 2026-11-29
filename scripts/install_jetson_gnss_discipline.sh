@@ -16,14 +16,16 @@ command -v chronyd >/dev/null || { echo 'Core等を停止後、sudo apt-get inst
     echo '先にinstall_jetson_gnss_startup.shで起動時補正を登録してください' >&2; exit 1;
 }
 discipline_share="$discipline_workspace/install/pm_robot_manager/share/pm_robot_manager"
+discipline_permissions="$discipline_workspace/src/pm_robot_manager/pm_robot_manager/gnss_discipline_permissions.py"
 [[ -f "$discipline_share/config/chrony_gnss.conf" && -f "$discipline_share/config/gnss_discipline.yaml" &&
-   -f "$discipline_workspace/install/pm_robot_manager/lib/pm_robot_manager/gnss_discipline" ]] || {
+   -f "$discipline_workspace/install/pm_robot_manager/lib/pm_robot_manager/gnss_discipline" &&
+   -f "$discipline_permissions" ]] || {
     echo 'pm_robot_managerをデプロイ・buildしてください' >&2; exit 1;
 }
 id nvidia >/dev/null
 discipline_backup="/var/backups/pm-gnss-discipline/$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$discipline_backup"
-for item in /etc/pm-gnss-discipline.conf /etc/systemd/system/pm-gnss-{chrony,discipline}.service /etc/systemd/system/start-pm.service.d/pm-gnss-discipline.conf; do
+for item in /etc/pm-gnss-discipline.conf /etc/systemd/system/pm-gnss-{chrony,discipline}.service /etc/systemd/system/start-pm.service.d/pm-gnss-discipline.conf /usr/local/libexec/pm_gnss_discipline_permissions.py; do
     if [[ -e "$item" ]]; then cp -a --parents "$item" "$discipline_backup/"; fi
 done
 # chrony packageの自動起動・NTPとの二重補正を防ぐ。元の状態はbackupへ残す。
@@ -34,6 +36,7 @@ for unit in chrony.service systemd-timesyncd.service ntp.service; do
     if systemctl cat "$unit" >/dev/null 2>&1; then systemctl disable --now "$unit"; fi
 done
 install -m 0644 "$discipline_share/config/chrony_gnss.conf" /etc/pm-gnss-discipline.conf
+install -D -m 0644 "$discipline_permissions" /usr/local/libexec/pm_gnss_discipline_permissions.py
 cat > /etc/systemd/system/pm-gnss-chrony.service <<'EOF'
 [Unit]
 Description=Patasmonkey GNSS slew-only clock discipline
@@ -46,13 +49,19 @@ StopWhenUnneeded=yes
 Type=simple
 # chrony 3.5はrootで開始し-uでnvidiaへ降格する。時計操作以外の権限は降格時に落とす。
 Group=nvidia
+UMask=0077
+# command socketは降格先所有のdirectoryが必要。SOCK入力はroot作成後に個別に渡す。
+ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/pm_gnss_discipline_permissions.py prepare
 ExecStart=/usr/sbin/chronyd -n -u nvidia -f /etc/pm-gnss-discipline.conf
-CapabilityBoundingSet=CAP_SYS_TIME CAP_SETUID CAP_SETGID
+ExecStartPost=/usr/bin/python3 -I /usr/local/libexec/pm_gnss_discipline_permissions.py grant-input
+# CHOWN/FOWNERはrootの起動前後helper用。chronydは降格時に時計補正以外の権限を落とす。
+CapabilityBoundingSet=CAP_SYS_TIME CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER
 NoNewPrivileges=yes
 RuntimeDirectory=pm-gnss-discipline
-RuntimeDirectoryMode=0770
+RuntimeDirectoryMode=0700
 StateDirectory=pm-gnss-discipline
-StateDirectoryMode=0770
+StateDirectoryMode=0700
+TimeoutStartSec=15
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

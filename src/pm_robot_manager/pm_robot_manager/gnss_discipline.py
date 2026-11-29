@@ -109,6 +109,7 @@ def main(args=None):
             self.sock.setblocking(False)
             self.state, self.sent, self.last_sent = 'waiting_gnss', 0, None
             self.last_offset = None
+            self.socket_error = None
             self.publisher = self.create_publisher(String, '/pm/clock/discipline', 1)
             self.subscription = self.create_subscription(
                 NavPVT, get('navpvt_topic'), self.receive, qos_profile_sensor_data)
@@ -127,9 +128,11 @@ def main(args=None):
             try:
                 # 送信毎にpathを指定し、chronyd再起動によるsocket再作成にも追従する。
                 self.sock.sendto(packet, self.path)
-            except OSError:
+            except OSError as exc:
+                self.socket_error = str(exc)
                 self.state = 'chrony_unavailable'
                 return
+            self.socket_error = None
             self.sent += 1
             self.last_sent = monotonic
             self.state = 'feeding_chrony'
@@ -144,6 +147,7 @@ def main(args=None):
             message.data = json.dumps({'state': state, 'samples_sent': self.sent,
                                        'last_sample_age_sec': age,
                                        'last_offset_sec': self.last_offset,
+                                       'socket_error': self.socket_error,
                                        'chrony_synchronized': None})
             self.publisher.publish(message)
 
