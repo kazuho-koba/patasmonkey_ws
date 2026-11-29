@@ -31,6 +31,8 @@ def main():
     parser.add_argument('--chrony-user', default='developer', help='chronyd起動後の非特権ユーザー')
     parser.add_argument('--reproduce-old-permissions', action='store_true',
                         help='修正前のroot所有directory/socketで送信拒否を再現する')
+    parser.add_argument('--reproduce-exec-owner-reset', action='store_true',
+                        help='ExecStartPre後にsystemdがroot所有へ戻す旧unit条件を再現する')
     args = parser.parse_args()
     directory = Path(tempfile.mkdtemp(prefix='pm-clock-smoke-'))
     # Ubuntuのchrony 3.5は-xでも起動時root確認がある。起動後は指定ユーザーへ降格する。
@@ -48,10 +50,16 @@ def main():
         'gnss_discipline:\n  ros__parameters:\n    socket_path: '+str(directory/'navpvt.sock')+'\n')
     daemon = bridge = node = None
     states = []
+    # 本番のbounding setからSYS_TIMEだけを外す（-xで時計制御しない試験のため）。
+    # rootでも無制限の権限で試験せず、0700 directory到達に必要なDAC_OVERRIDEも検証する。
+    restricted = [sys.executable, str(Path(__file__).resolve().with_name('limited_clock_test_exec.py'))]
     rclpy.init()
     try:
         with (directory/'chrony.log').open('w') as daemon_log, (directory/'bridge.log').open('w') as bridge_log:
-            daemon = subprocess.Popen([args.chronyd, '-x', '-d', '-u', args.chrony_user,
+            if args.reproduce_exec_owner_reset:
+                # 旧unitはUser未指定。prepare成功後も次のExecでsystemdがUID=0へ戻す。
+                prepare(directory, directory, 0, account.pw_gid)
+            daemon = subprocess.Popen(restricted+[args.chronyd, '-x', '-d', '-u', args.chrony_user,
                                       '-f', str(directory/'chrony.conf')],
                                       stdout=daemon_log, stderr=subprocess.STDOUT)
             deadline = time.monotonic()+5
@@ -59,8 +67,26 @@ def main():
                 if daemon.poll() is not None:
                     raise RuntimeError('chronyd起動失敗: '+(directory/'chrony.log').read_text())
                 time.sleep(.05)
+            if args.reproduce_exec_owner_reset:
+                prepare(directory, directory, 0, account.pw_gid)
+                try:
+                    grant_input(directory, account.pw_uid, account.pw_gid)
+                except RuntimeError as exc:
+                    assert '所有者/mode' in str(exc), str(exc)
+                    print(json.dumps({'result': 'OWNER_RESET_REPRODUCED',
+                                      'artifact_directory': str(directory),
+                                      'runtime_uid': directory.stat().st_uid,
+                                      'error': str(exc), 'chrony_clock_control': False}, indent=2))
+                    return
+                raise AssertionError('root所有への再設定を検出できませんでした')
             if not args.reproduce_old_permissions:
-                grant_input(directory, account.pw_uid, account.pw_gid)
+                # 修正unitのUserは降格先と同じ。各Exec前にdirectoryを再準備しても所有者を維持。
+                prepare(directory, directory, account.pw_uid, account.pw_gid)
+                subprocess.run(restricted+[sys.executable, '-c',
+                    'import sys; from pathlib import Path; '
+                    'from pm_robot_manager.gnss_discipline_permissions import grant_input; '
+                    'grant_input(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))',
+                    str(directory), str(account.pw_uid), str(account.pw_gid)], check=True)
             # 実機の同一boot proofを必要としない合成試験だけの起動入口。
             # 実機同様にbridgeは非特権。root実行ではsocket書込権限の欠陥を検出できない。
             bridge_environment = dict(os.environ, HOME=str(directory))

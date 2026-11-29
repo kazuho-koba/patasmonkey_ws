@@ -90,6 +90,13 @@ def test_service_dependencies_have_no_order_cycle(tmp_path):
     installer = (workspace/'scripts/install_jetson_gnss_discipline.sh').read_text()
     units = re.findall(r"cat > (/etc/[^\s]+) <<'?EOF'?\n(.*?)\nEOF", installer, re.S)
     assert len(units) == 3
+    chrony_unit = next(content for path, content in units if path.endswith('/pm-gnss-chrony.service'))
+    # systemdが各Execに先立ち再適用するdirectory所有者を、chronydの降格先と一致させる。
+    assert re.search(r'^User=nvidia$', chrony_unit, re.M)
+    assert re.search(r'^ExecStart=!/usr/sbin/chronyd .* -u nvidia ', chrony_unit, re.M)
+    assert re.search(r'^ExecStartPost=!/usr/bin/python3 ', chrony_unit, re.M)
+    assert 'ExecStartPre=' not in chrony_unit
+    assert 'CAP_DAC_OVERRIDE' in chrony_unit
     for path, content in units:
         if 'start-pm.service.d' in path:
             target = tmp_path/'start-pm.service.d/pm-gnss-discipline.conf'

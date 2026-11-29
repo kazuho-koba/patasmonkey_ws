@@ -282,11 +282,14 @@ GUI側は`pm_gui`を反映する。開発PCのmockでは実機やsystemdを操�
 （`ublox_msgs/msg/NavPVT`、約1 Hz）を受け、専用chronydへUnix datagramで渡す。
 UARTを追加で開かず、画像やIMUを購読せず、ROS bridgeに時計変更権限は与えない。
 chronydは起動直後にnvidiaへ降格し、時計調整権限を保持する。
-systemdが作るruntime/state directoryは起動前helperでnvidia所有・0700にする。
+serviceのUser=nvidiaにより、systemdがruntime/state directoryをnvidia所有・0700にする。
+ExecStartPreでchownするだけでは、次のExecでsystemdがUserに合わせて所有者を戻すため不可。
+chronydと起動後helperの実行だけに`!`prefixを付け、rootでの初期化を許可する。
+`!`はUser/Groupの適用だけを外し、capability制限とfilesystem sandboxは維持する。
 chrony 3.5が降格前にrootで作るNAV-PVT入力socketは起動後helperでnvidia所有・0600にする。
 root:nvidia・0770のdirectoryではchronyc用socketの所有者検査を通らず、
 root所有・0755の入力socketにも非特権bridgeは書けないため、両方の設定が必要である。
-helperは登録時にroot所有の/usr/local/libexecへコピーし、起動前後だけ実行する。
+helperは登録時にroot所有の/usr/local/libexecへコピーし、起動後だけ実行する。
 
 `config/chrony_gnss.conf`は外部NTP/RTCを使わず、`makestep`や`initstepslew`も
 指定しない。16秒の窓（`poll 4`）で毎秒サンプルを中央値フィルタに通し、時計の

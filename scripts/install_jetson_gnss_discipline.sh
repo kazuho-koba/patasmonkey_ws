@@ -47,15 +47,17 @@ PartOf=start-pm.service
 StopWhenUnneeded=yes
 [Service]
 Type=simple
-# chrony 3.5はrootで開始し-uでnvidiaへ降格する。時計操作以外の権限は降格時に落とす。
+# directoryの所有者はUserで決まる。Exec間の再設定でrootへ戻らないよう明示する。
+User=nvidia
 Group=nvidia
 UMask=0077
-# command socketは降格先所有のdirectoryが必要。SOCK入力はroot作成後に個別に渡す。
-ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/pm_gnss_discipline_permissions.py prepare
-ExecStart=/usr/sbin/chronyd -n -u nvidia -f /etc/pm-gnss-discipline.conf
-ExecStartPost=/usr/bin/python3 -I /usr/local/libexec/pm_gnss_discipline_permissions.py grant-input
-# CHOWN/FOWNERはrootの起動前後helper用。chronydは降格時に時計補正以外の権限を落とす。
-CapabilityBoundingSet=CAP_SYS_TIME CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER
+# !はUser/Groupによる降格だけをこのコマンドから外す。+と異なりcapability制限と
+# sandboxは維持する。chrony 3.5はrootで開始し、自身の-uでnvidiaへ降格する。
+ExecStart=!/usr/sbin/chronyd -n -u nvidia -f /etc/pm-gnss-discipline.conf
+ExecStartPost=!/usr/bin/python3 -I /usr/local/libexec/pm_gnss_discipline_permissions.py grant-input
+# root初期化時のnvidia所有0700への到達にDAC_OVERRIDE、socket変更にCHOWN/FOWNER。
+# chronydは降格時に時計補正以外の権限を落とし、helperは起動後だけ短時間実行する。
+CapabilityBoundingSet=CAP_SYS_TIME CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 NoNewPrivileges=yes
 RuntimeDirectory=pm-gnss-discipline
 RuntimeDirectoryMode=0700

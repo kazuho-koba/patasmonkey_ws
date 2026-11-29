@@ -29,7 +29,8 @@ def grant_input(runtime, uid, gid, timeout=5.0):
     info = runtime.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid
             or stat.S_IMODE(info.st_mode) != 0o700):
-        raise RuntimeError('runtime directoryの所有者/modeが不正です')
+        raise RuntimeError('runtime directoryの所有者/modeが不正です: uid={}, mode={:o}, expected_uid={}'.format(
+            info.st_uid, stat.S_IMODE(info.st_mode), uid))
     deadline = time.monotonic()+timeout
     path = runtime/'navpvt.sock'
     while True:
