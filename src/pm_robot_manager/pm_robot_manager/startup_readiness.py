@@ -14,6 +14,7 @@ from rclpy.node import Node
 from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 from std_msgs.msg import Bool, String
+from pm_robot_manager.gnss_clock import clock_status, manual_without_gnss
 
 
 class BagProgress:
@@ -92,6 +93,13 @@ class StartupReadiness(Node):
         self.heading = self.vo_health = self.vo_odom = self.local_odom = None
         self.progress = BagProgress(self.p['bag_stable_sec'], self.p['bag_max_write_gap_sec'])
         self.topics = TopicProgress(self.p['required_recorded_topics'], self.p['bag_max_write_gap_sec'])
+        self.boot_clock = clock_status()
+        self.manual_fallback = manual_without_gnss(self.boot_clock)
+        if self.manual_fallback:
+            # GNSSなしの起動が明示されたbootだけ、GNSS観測を必須記録条件から外す。
+            # 画像・IMU・車輪・VO等の記録は引き続き必要。欠測topicを捏造しない。
+            self.topics.required = [topic for topic in self.topics.required
+                                    if topic not in ('/fix', '/navpvt')]
         self.bag_stamp = None
         self.bag_received = None
         self.last_reason = None
@@ -179,7 +187,9 @@ class StartupReadiness(Node):
         self.ready_pub.publish(Bool(data=ready))
         reason = '操縦準備完了（新しい中立指令待ち）' if ready else ' / '.join(reasons)
         self.status_pub.publish(String(data=json.dumps(
-            {'ready': ready, 'reason': reason, 'bag_size_bytes': size}, ensure_ascii=False)))
+            {'ready': ready, 'reason': reason, 'bag_size_bytes': size,
+             'manual_without_gnss': self.manual_fallback,
+             'gnss_synchronized': self.boot_clock.get('source') == 'UBX-NAV-PVT'}, ensure_ascii=False)))
         if reason != self.last_reason:
             self.get_logger().info(reason)
             self.last_reason = reason

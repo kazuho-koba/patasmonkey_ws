@@ -134,3 +134,67 @@ def test_clock_permission_failure_removes_temporary_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match='CAP_SYS_TIME'):
         gnss_clock.apply_utc(1000., 100., tmp_path/'utc.json')
     assert list(tmp_path.iterdir()) == []
+
+
+def test_unsynchronized_proof_is_not_gnss_success(tmp_path, monkeypatch):
+    from pm_robot_manager import gnss_clock
+    monkeypatch.setattr(gnss_clock.time, 'monotonic', lambda: 110.)
+    monkeypatch.setattr(gnss_clock.time, 'time', lambda: 1010.)
+    monkeypatch.setattr(gnss_clock.time, 'clock_settime', lambda *args: None)
+    path = tmp_path/'utc.json'
+    gnss_clock.apply_utc(1000., 100., path, source='unsynchronized_estimate', position_available=False)
+    status = gnss_clock.clock_status(path)
+    assert status and not gnss_clock.proof_ready(path)
+    assert gnss_clock.manual_without_gnss(status)
+
+
+def test_utc_valid_does_not_imply_position_ready():
+    from pm_robot_manager import gnss_clock
+    payload = pvt()
+    assert gnss_clock.utc_from_pvt(payload) > 0
+    assert not gnss_clock.position_available(payload)
+    payload[20], payload[21], payload[23] = 3, 1, 6
+    struct.pack_into('<I', payload, 40, 2000)
+    assert gnss_clock.position_available(payload)
+    assert gnss_clock.manual_without_gnss({'source': 'UBX-NAV-PVT', 'position_available': False})
+
+
+def test_fallback_epoch_does_not_guess_poweroff_duration(tmp_path):
+    import os
+    from pm_robot_manager import gnss_clock
+    saved = tmp_path/'saved'
+    saved.touch()
+    epoch = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+    os.utime(saved, (epoch, epoch))
+    assert gnss_clock.fallback_epoch(now=0, saved_paths=[saved]) == epoch
+    assert gnss_clock.fallback_epoch(now=epoch+10, saved_paths=[saved]) == epoch+10
+
+
+@pytest.mark.parametrize('allow,check_only,success', [(True, False, True), (False, False, False), (True, True, False)])
+def test_missing_receiver_timeout_policy(tmp_path, monkeypatch, allow, check_only, success):
+    """UART不在を模擬し、許可時だけ期限後に未同期の手動運用へ進む。"""
+    import serial
+    import yaml
+    from types import SimpleNamespace
+    from pm_robot_manager import gnss_clock
+    receiver, policy = tmp_path/'receiver.yaml', tmp_path/'policy.yaml'
+    receiver.write_text(yaml.safe_dump({'ublox_gps_node': {'ros__parameters': {'device': '/no/gnss'}}}))
+    policy.write_text(yaml.safe_dump({'gnss_timeout_sec': 2., 'allow_without_gnss': allow}))
+    argv = ['gnss_clock', '--config', str(receiver), '--startup-config', str(policy)]
+    monkeypatch.setattr(sys, 'argv', argv+(['--check-only'] if check_only else []))
+    monkeypatch.setattr(gnss_clock.subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(stdout='inactive'))
+    counter = [0.]
+    monkeypatch.setattr(gnss_clock.time, 'monotonic', lambda: counter[0])
+    monkeypatch.setattr(gnss_clock.time, 'sleep', lambda amount: counter.__setitem__(0, counter[0]+amount))
+    def missing(*args, **kwargs):
+        raise serial.SerialException('not connected')
+    monkeypatch.setattr(serial, 'Serial', missing)
+    changed = []
+    monkeypatch.setattr(gnss_clock, 'apply_utc', lambda *args, **kwargs: changed.append(kwargs))
+    if success:
+        gnss_clock.main()
+        assert changed == [{'source': 'unsynchronized_estimate', 'position_available': False}]
+    else:
+        with pytest.raises(SystemExit):
+            gnss_clock.main()
+        assert changed == []

@@ -6,6 +6,7 @@ Core開始前にポートを閉じるため、通常のublox driverとは同時�
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -17,7 +18,7 @@ import time
 PROOF_PATH = Path('/run/pm-gnss-clock/utc.json')
 
 
-def apply_utc(utc, received, proof_path=PROOF_PATH):
+def apply_utc(utc, received, proof_path=PROOF_PATH, source='UBX-NAV-PVT', position_available=True):
     """service専用のCAP_SYS_TIMEで時計を設定し、同じbootの証拠をatomic保存する。
 
     runtime directoryはsystemdがnvidia所有で用意する。時計を変更する前に保存用の
@@ -29,7 +30,9 @@ def apply_utc(utc, received, proof_path=PROOF_PATH):
             temporary = Path(stream.name)
             # OS/ROSはUTC基準。JST表示のために9時間を加算する処理は入れない。
             time.clock_settime(time.CLOCK_REALTIME, utc+time.monotonic()-received)
-            json.dump({'utc': utc, 'source': 'UBX-NAV-PVT', 'monotonic': received,
+            json.dump({'utc': utc, 'source': source, 'monotonic': received,
+                       'gnss_synchronized': source == 'UBX-NAV-PVT',
+                       'position_available': position_available,
                        'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}, stream)
             stream.flush()
             os.fsync(stream.fileno())
@@ -119,15 +122,42 @@ class ConsecutiveTime:
         return self.count >= 3
 
 
+def position_available(payload):
+    """時刻の有効性と位置の利用可否を分ける。単独測位も許容しRTKは要求しない。"""
+    return (len(payload) == 92 and payload[20] in (2, 3, 4) and payload[21] & 1 != 0
+            and payload[23] >= 6 and struct.unpack_from('<I', payload, 40)[0] <= 20000)
+
+
+def fallback_epoch(now=None, saved_paths=None):
+    """実時刻とは保証せず、ROSで扱える近似時刻を選ぶ。電源OFF期間は推定しない。"""
+    candidates = [time.time() if now is None else now]
+    for path in (saved_paths if saved_paths is not None else [
+            Path('/var/lib/systemd/timesync/clock'), Path(__file__)]):
+        try:
+            candidates.append(path.stat().st_mtime)
+        except OSError:
+            pass
+    lower = datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp()
+    upper = datetime(2100, 1, 1, tzinfo=timezone.utc).timestamp()
+    return max([lower]+[value for value in candidates if lower <= value < upper])
+
+
 def main():
     """GNSS待ちにはmonotonicを使い、3サンプル確認後だけOS時計を設定する。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('--check-only', action='store_true')
-    parser.add_argument('--timeout', type=float, default=0,
+    parser.add_argument('--startup-config', help='GNSS待ち時間と未取得時の手動運用方針のYAML')
+    parser.add_argument('--timeout', type=float, default=None,
                         help='0はGNSS UTC確定まで待つ。正値は待機上限[s]')
     args = parser.parse_args()
-    if args.timeout < 0:
+    import yaml
+    policy = yaml.safe_load(Path(args.startup_config).read_text()) if args.startup_config else {}
+    if not isinstance(policy, dict) or not isinstance(policy.get('allow_without_gnss', False), bool):
+        parser.error('GNSS起動方針のYAMLが不正です')
+    args.timeout = float(policy.get('gnss_timeout_sec', 0)) if args.timeout is None else args.timeout
+    allow_fallback = policy.get('allow_without_gnss', False)
+    if not math.isfinite(args.timeout) or args.timeout < 0:
         parser.error('timeoutは0以上です')
     # UARTの同時所有と、稼働中ROS時計へのstepを防ぐ。依存待ち中のCoreはinactive。
     state = subprocess.run(['systemctl', 'show', 'start-pm.service', '-p', 'ActiveState', '--value'],
@@ -135,7 +165,6 @@ def main():
     if state not in ('inactive', 'failed'):
         raise SystemExit('Core稼働/起動中のGNSS bootstrapは拒否します: '+state)
     import serial
-    import yaml
     config = yaml.safe_load(Path(args.config).read_text())['ublox_gps_node']['ros__parameters']
     device = config['device']
     baud = int(config.get('uart1', {}).get('baudrate', 38400))
@@ -166,7 +195,7 @@ def main():
                             # serial転送遅延やPPS精度は保証しない。OSとROSにはUTCを設定し、
                             # JSTはOS timezoneで表示する。9時間の加算はしない。
                             if not args.check_only:
-                                apply_utc(utc, received)
+                                apply_utc(utc, received, position_available=position_available(payload))
                             print('GNSS UTC確認: '+datetime.fromtimestamp(
                                 utc, timezone.utc).isoformat(), flush=True)
                             return
@@ -176,7 +205,31 @@ def main():
         except (OSError, serial.SerialException) as exc:
             print('GNSS接続待ち: '+str(exc), flush=True)
             time.sleep(1)
+    if allow_fallback and not args.check_only:
+        utc, received = fallback_epoch(), time.monotonic()
+        apply_utc(utc, received, source='unsynchronized_estimate', position_available=False)
+        print('警告: GNSS未取得。絶対UTC未同期の手動運用へ進みます', flush=True)
+        return
     raise SystemExit('GNSS UTC取得の待機時間を超えました')
+
+
+def clock_status(proof_path=PROOF_PATH):
+    """同一boot・system時計と整合する起動時刻情報を返す。未同期も明示的に区別する。"""
+    try:
+        data = json.loads(proof_path.read_text())
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        elapsed = time.monotonic()-float(data['monotonic'])
+        if (data['boot_id'] == boot and elapsed >= 0
+                and abs(time.time()-(float(data['utc'])+elapsed)) <= 2):
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def manual_without_gnss(status):
+    """GNSS未取得、またはUTCだけ確定し位置は未確定ならローカル手動運用を選ぶ。"""
+    return bool(status) and not status.get('position_available', status.get('source') == 'UBX-NAV-PVT')
 
 
 def proof_ready(proof_path=PROOF_PATH):
@@ -184,14 +237,8 @@ def proof_ready(proof_path=PROOF_PATH):
 
     年が正しそうという判定とは区別する。設定後にOS時計が別時刻へstepした場合も拒否。
     """
-    try:
-        data = json.loads(proof_path.read_text())
-        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-        elapsed = time.monotonic()-float(data['monotonic'])
-        return (data['boot_id'] == boot and elapsed >= 0
-                and abs(time.time()-(float(data['utc'])+elapsed)) <= 2)
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    data = clock_status(proof_path)
+    return bool(data) and data.get('source', 'UBX-NAV-PVT') == 'UBX-NAV-PVT'
 
 
 if __name__ == '__main__':

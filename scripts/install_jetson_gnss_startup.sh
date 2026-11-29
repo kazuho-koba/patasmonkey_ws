@@ -15,7 +15,7 @@ id nvidia >/dev/null
 getent group nvidia >/dev/null
 getent group dialout >/dev/null
 startup_workspace="${1:-/home/nvidia/patasmonkey_ws}"
-for unit in start-pm.service pm-mission-bag.service pm-debug-bag.service pm-vehicle-control.service pm-gnss-clock.service; do
+for unit in start-pm.service pm-mission-bag.service pm-debug-bag.service pm-vehicle-control.service pm-gnss-clock.service pm-gnss-discipline.service pm-gnss-chrony.service; do
     state="$(systemctl is-active "$unit" || true)"
     case "$state" in active|activating|deactivating)
         echo "$unit が稼働中です。正常停止後に登録してください" >&2; exit 1;;
@@ -23,6 +23,8 @@ for unit in start-pm.service pm-mission-bag.service pm-debug-bag.service pm-vehi
 done
 startup_module="$startup_workspace/src/pm_robot_manager/pm_robot_manager/gnss_clock.py"
 startup_config="$startup_workspace/install/pm_config/share/pm_config/config/ublox_f9p.yaml"
+startup_policy="$startup_workspace/install/pm_robot_manager/share/pm_robot_manager/config/gnss_startup.yaml"
+[[ -f "$startup_policy" ]] || { echo 'GNSS起動方針のYAMLをbuildしてください' >&2; exit 1; }
 [[ -f "$startup_module" && -f "$startup_config" ]] || { echo 'ソースとpm_configを確認してください' >&2; exit 1; }
 [[ -f "$startup_workspace/install/pm_robot_manager/lib/pm_robot_manager/startup_readiness" ]] || {
     echo 'pm_control・pm_robot_manager・pm_bringupをビルドしてください' >&2; exit 1;
@@ -58,7 +60,7 @@ RuntimeDirectoryMode=0700
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/run/pm-gnss-clock
-ExecStart=/usr/bin/python3 -I /usr/local/libexec/pm_gnss_clock.py --config $startup_config
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/pm_gnss_clock.py --config $startup_config --startup-config $startup_policy
 TimeoutStartSec=infinity
 RemainAfterExit=yes
 EOF
@@ -76,8 +78,12 @@ cat > /etc/systemd/system/nvrtc-sync-boot.service.d/pm-gnss-clock.conf <<'EOF'
 ExecStart=
 ExecStart=/bin/true
 EOF
-# GNSS設定後にNTPが再stepし、sensor stampが飛ぶことを避ける。UTC設定はboot時に一度。
-systemctl disable --now systemd-timesyncd.service
+# 外部NTPによる再stepを避ける。直接UTC設定はboot時だけ。任意の継続補正は
+# install_jetson_gnss_discipline.shで別途登録する専用chronyのslewに限定する。
+# chrony導入時にtimesyncd packageが外れていても登録を中断しない。
+if systemctl cat systemd-timesyncd.service >/dev/null 2>&1; then
+    systemctl disable --now systemd-timesyncd.service
+fi
 if systemctl list-unit-files pm-rtc-save.timer --no-legend | grep -q pm-rtc-save.timer; then
     systemctl disable --now pm-rtc-save.timer
 fi

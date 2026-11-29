@@ -22,6 +22,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from ament_index_python.packages import get_package_share_directory
 from pm_bringup.dds_transport import launch_transport_actions
 from pm_bringup.magnetic_calibration import prepare_magnetic_calibration
+from pm_bringup.boot_clock import configure_manual_fallback, automatic_trial_name
 
 
 def create_launch_description(legacy_recording=False, drive_default=True):
@@ -142,6 +143,7 @@ def create_launch_description(legacy_recording=False, drive_default=True):
 
     def validate_trial_directory(context, runtime_actions):
         """node起動前にbag出力先とlegacy EKF設定を検証する."""
+        boot_clock = configure_manual_fallback(context, ublox_config_file) if not legacy_recording else {}
         resolved_name = LaunchConfiguration("bag_name").perform(context)
         if not resolved_name or Path(resolved_name).name != resolved_name:
             raise RuntimeError(
@@ -191,6 +193,7 @@ def create_launch_description(legacy_recording=False, drive_default=True):
             from pm_bringup.recording_metadata import redact
             manifest = {
                 "launch": "pm_core.launch.py",
+                "boot_clock": boot_clock,
                 "arguments": redact(dict(context.launch_configurations)),
                 "runtime_directory": str(resolved_directory),
                 "configuration_paths": [str(path) for path in (
@@ -202,7 +205,11 @@ def create_launch_description(legacy_recording=False, drive_default=True):
                     pm_config_share / 'config' / 'ekf_local_3d_accel.yaml',
                     heading_initializer_config_file, gnss_fix_gate_config_file,
                     navsat_config_file, navsat_heading_initialized_config_file,
-                )] + [ekf_local_config_file.perform(context),
+                )] + [str(Path(get_package_share_directory('pm_robot_manager'))/'config/gnss_startup.yaml'),
+                      str(Path(get_package_share_directory('pm_robot_manager'))/'config/gnss_discipline.yaml'),
+                      '/etc/pm-gnss-discipline.conf',
+                      str(Path(get_package_share_directory('pm_robot_manager'))/'config/startup_readiness.yaml'),
+                      ekf_local_config_file.perform(context),
                       terrain_mapper_config_file.perform(context)],
             }
             (resolved_directory / 'openvins').mkdir(parents=True)
@@ -582,7 +589,10 @@ def create_launch_description(legacy_recording=False, drive_default=True):
             # GNSSを使う通常走行ではheading set_pose完了前の整列を避ける。
             'align_initial_to_tf': True,
             'initial_reference_topic': '/odometry/local',
-            'require_heading_ready': ParameterValue(use_gnss, value_type=bool),
+            'require_heading_ready': ParameterValue(PythonExpression([
+                "'", use_gnss, "' == 'true' or '",
+                LaunchConfiguration('_manual_without_gnss'), "' == 'true'"
+            ]), value_type=bool),
             'zero_initial_pose': True,
 
             # 詳細な多行診断はodometryの変換・publishには不要。
@@ -718,7 +728,10 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         name="ublox_gps_node",
         output="screen",
         parameters=[str(ublox_config_file)],
-        condition=IfCondition(use_gnss),
+        condition=IfCondition(PythonExpression([
+            "'", use_gnss, "' == 'true' or '",
+            LaunchConfiguration('_monitor_gnss_receiver'), "' == 'true'"
+        ])),
         respawn=True,
         respawn_delay=3.0,
     )
@@ -924,6 +937,8 @@ def create_launch_description(legacy_recording=False, drive_default=True):
     ]
 
     return LaunchDescription(launch_transport_actions() + [
+        DeclareLaunchArgument('_manual_without_gnss', default_value='false'),
+        DeclareLaunchArgument('_monitor_gnss_receiver', default_value='false'),
         # native診断は調査時だけONにする。ROS出力・異常警告は維持する。
         DeclareLaunchArgument('openvins_save_total_state', default_value='false',
                               description='native状態・標準偏差ファイルを保存する'),
@@ -1096,9 +1111,8 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         ),
         DeclareLaunchArgument(
             "bag_name",
-            default_value="rosbag2_" + datetime.now().strftime(
-                "%Y_%m_%d-%H_%M_%S"
-            ),
+            default_value=("rosbag2_" + datetime.now().strftime("%Y_%m_%d-%H_%M_%S")
+                           if legacy_recording else automatic_trial_name()),
             description=(
                 "Trial directory name under ~/patasmonkey_ws/bags; OpenVINS "
                 "native diagnostics are stored in its openvins subdirectory"

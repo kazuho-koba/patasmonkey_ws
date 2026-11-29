@@ -9,7 +9,7 @@ startup_readiness:
     odom_timeout_sec: 1.0
     bag_status_file: /home/nvidia/.ros/pm_robot_manager/mission_bag_status.json
     # publisher存在だけでなく、このtopic全てのwriter件数が増えていることを確認。
-    # GNSS/モーター給電OFFの試験では許可されない。検証時も架空の観測で置換しない。
+    # GNSSなしと明示されたbootだけfix/navpvtを除外する。モーター給電OFFでは許可しない。
     required_recorded_topics:
       - /oak/depth/image_raw
       - /oak/color/image_raw

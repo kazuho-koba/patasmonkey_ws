@@ -92,20 +92,30 @@ sudo apt-get install python3-serial python3-yaml
 sudo bash ~/patasmonkey_ws/scripts/install_jetson_gnss_startup.sh
 ```
 
-起動順はGNSS UTC取得→Core/センサ/VO/記録/ODrive接続→方位・VO初期化と
+起動順はGNSS UTC取得（未取得時は既定15秒で手動運用へ）→Core/センサ/VO/記録/ODrive接続→方位・VO初期化と
 記録安定化→新しい中立指令確認→駆動許可。方位初期化は車輪静止を使うので、
 ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中はIDLEを維持する。
 
 - GNSS bootstrapは`pm_config/config/ublox_f9p.yaml`のdeviceとuart1.baudrateを読む。
   Coreより前にUARTを一時所有し、UBX NAV-PVTの日時有効flag・UTC確定・精度100 ms以内を
   確認する。異なる3 epochが単調時計と整合して進んだ後、OSへUTCを設定してポートを閉じる。
-  RTK FIXは日時判定の条件ではない。衛星からUTCが確定するまで待機する。
+  RTK FIXは日時判定の条件ではない。待機方針は`config/gnss_startup.yaml`で指定する。
+  既定は`gnss_timeout_sec: 15.0`、`allow_without_gnss: true`。
+  GNSS必須なら後者をfalseにする。待機秒数0は無期限となる。
 - システム時計とROS stampはUTC/Unix時刻。表示だけ`Asia/Tokyo`（JST）にする。
   秒数に9時間を加算しない。PPS同期ではなく、UART転送等の遅延が残る。
 - 未設定RTCによる上書きと、起動後のNTPによる時刻stepを避けるため、登録時に
   NVIDIAのboot RTC復元を無効化し、systemd-timesyncdを停止・disableする。
-  GNSS確認が済む前にCoreは始まらず、衛星が受からなければ操縦も開始しない。
+  GNSS未取得なら、保持されているsystem時計または保存timestamp等から近似時刻を選び、
+  `source=unsynchronized_estimate`、`gnss_synchronized=false`を明記してCoreへ進む。
+  電源OFF期間は分からないため、絶対日時の正しさは保証しない。UTCに9時間は加えず、
+  JST表示だけを維持する。依存package/設定不備や時計変更権限の失敗は正常扱いしない。
 - bagのExecStartPreは同じbootのGNSS設定証拠と時刻整合を確認するとNTP待ちを省略する。
+  明示的な未同期起動でも警告して記録へ進むが、GNSS同期成功とは表示しない。
+- GNSS位置が使えないbootではCoreの既存`use_gnss=false`経路を選ぶ。磁気方位とlocal EKFの
+  初期化を待ち、VO整列もそのREADY後に行う。GNSS位置を使う実行管理/経路計画は起動せず、
+  ローカル手動操縦だけを対象とする。UTCだけ有効で位置未確定の場合もこの運用を選ぶ。
+  受信機のdeviceが存在すればraw GNSS記録は継続するが、位置融合や時計更新は再開しない。
 - VOは既存のjerk待ちを維持する。車体を静止させ方位初期化がREADYになるのを待ち、
   短いjerkを加える。VOの初期化成功を偽装したり、動かして初期化するために
   モーターを先に許可したりはしない。jerkがなければ待機が続く。
@@ -115,6 +125,8 @@ ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中�
   odometry鮮度1秒、必須記録topicを設定できる。標準設定では画像4系統、OAK IMU、WIT IMU、
   camera_info、wheel odometry、motor_state、VO/local odometry、navpvt、fix、TFの
   writer件数が全て増えていることも必要。
+  ただしGNSSなしのbootでは`/fix`と`/navpvt`だけを必須条件から外す（15→13 topic）。
+  画像・IMU・車輪・VO等の記録と、5秒間の安定化は引き続き必要。
 - writerの1 Hz `writer_progress.yaml`と実bagサイズを確認し、起動ID変更・記録停止・
   必須topic停止・書込み停滞では安定期間をリセットして許可を取り消す。
   fsync/電源断耐性や個々の画像内容の正しさを保証するものではない。最終保存検証は従来どおり。
@@ -124,7 +136,10 @@ ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中�
   GUIのCoreだけの再開にbag/走行unitは自動連動しないため、それぞれ開始する。
 
 変更は開発PC側のソース。実機反映・電源投入・衛星取得・jerk・非駆動受入試験は別途必要。
-GNSS未接続・モーター給電OFFでは条件を満たせないことが正常動作となる。
+モーター給電OFFやVO未初期化では操縦準備完了にならない。GNSSなしでもそれらを迂回しない。
+`/pm/startup/clock`とCore manifestに時刻のsource・GNSS同期/位置利用可否を記録する。
+未同期の自動保存名には`_unsynced_<UUID>`を付け、近似日時が同じboot間でも衝突させない。
+実行中の時計・座標系は自動で変更せず、GNSS運用への切替は正常停止後に時刻serviceから再開する。
 GNSS時刻serviceは`User=nvidia`と補助group`dialout`で動かし、必要な
 `CAP_SYS_TIME`だけを`AmbientCapabilities`/`CapabilityBoundingSet`で付与する。
 ユーザー全体やPython実行ファイルへの権限付与はしない。helperはroot所有で配置し、
@@ -134,7 +149,7 @@ GNSS時刻serviceは`User=nvidia`と補助group`dialout`で動かし、必要な
 設定済み証拠はsystemdがnvidia所有・0700で用意する`/run/pm-gnss-clock/utc.json`へ
 atomic保存する。一般filesystemは`ProtectSystem=strict`、homeはread-onlyとし、
 サービスの書込み先をこのruntime directoryに限定する。
-この変更の反映にはpm_robot_managerのbuildとGNSS登録スクリプトの再実行が必要。
+この変更の反映にはpm_robot_manager・pm_bringupのbuildとGNSS登録スクリプトの再実行が必要。
 登録前設定とNTP状態は`/var/backups/pm-gnss-startup/`へ保存する。
 時刻源をGNSSから戻す場合は、Core/記録を止めてdrop-inを復元してからNTP等を再設定する。
 稼働中のROS時計をstepさせない。
@@ -259,6 +274,114 @@ GUI側は`pm_gui`を反映する。開発PCのmockでは実機やsystemdを操�
 自動で再許可せず、GUIのSTARTまたはローカルのサービス開始で復帰する。
 次回bootの自動走行制御を無効化する場合は
 `sudo systemctl disable pm-vehicle-control.service`（現在の稼働は停止しない）。
+
+## GNSSによる稼働中の継続時刻補正
+
+起動前の`pm-gnss-clock.service`は従来どおりUTCを直接設定する。
+任意の追加登録で、Core稼働中は`pm-gnss-discipline.service`が既存`/navpvt`
+（`ublox_msgs/msg/NavPVT`、約1 Hz）を受け、専用chronydへUnix datagramで渡す。
+UARTを追加で開かず、画像やIMUを購読せず、ROS bridgeに時計変更権限は与えない。
+chronydは起動直後にnvidiaへ降格し、時計調整権限を保持する。
+
+`config/chrony_gnss.conf`は外部NTP/RTCを使わず、`makestep`や`initstepslew`も
+指定しない。16秒の窓（`poll 4`）で毎秒サンプルを中央値フィルタに通し、時計の
+進む速さを緩やかに調整する。これは16秒ごとに時計を直接設定する動作ではない。
+約1分の窓に変える場合は`poll 6`（64秒）、`filter 32`を候補とする。
+変更後は登録scriptを再実行し、次回Core起動から反映する。
+最大slew速度は100 ppm（0.1 ms/s）。1秒の差を100秒で解消できる設定ではなく、
+0.1秒の差でも最大速度で約1000秒必要なため、起動時の直接補正を残している。
+OS/ROSはUTCを使い、表示だけ既存のAsia/Tokyoで日本標準時になる。
+
+### 有効性・保留条件と限界
+
+`config/gnss_discipline.yaml`で次を調整する。
+
+| parameter | 既定値 | 意味 |
+|---|---:|---|
+| `navpvt_topic` | `/navpvt` | 既存GNSS受信nodeの観測 |
+| `socket_path` | `/run/pm-gnss-discipline/navpvt.sock` | 専用chronyのSOCK入力 |
+| `max_offset_sec` | 0.5 | UTCとOS受信時刻の差の上限[s] |
+| `max_accuracy_sec` | 0.1 | NAV-PVTの`t_acc`上限[s]。通信遅延を含まない |
+| `transport_delay_sec` | 0.0 | 解epochからcallbackまでの実測済み固定遅延[s]。0は未校正 |
+| `stale_after_sec` | 3.0 | サンプル送信途絶を診断する秒数 |
+
+UTC日時・fully resolved/確認flag・精度・年月日を確認し、異なる3 epochが受信単調
+時計と整合して進んだ後だけ送信する。測位のRTK FIXは要求しない。
+無効UTCや3秒を超える途絶の後は3連続確認をやり直す。重複epochは採用しない。
+0.5秒超の差は`large_offset_latched`となり、自動復帰しない。
+停止・bag正常保存後に、GNSS bootstrapからやり直す。稼働中の`chronyc makestep`や
+時刻差閾値の拡大で回避しない。GNSSなしの推定時刻で起動して後から日時が確定しても、
+大きな差を走行中に直接合わせることはない。
+
+診断`/pm/clock/discipline`（`std_msgs/msg/String`、JSON、1 Hz）はMission bagに記録する。
+`feeding_chrony`はサンプル送信成功であり、時刻同期成立ではない。
+送信成功数、最後のサンプルからの単調時計経過秒、最後の時刻差[s]を出す。
+GNSS途絶時はchronyへの新規入力が止まり、chronyは過去に推定した周波数補正を維持する。
+起動時の`/pm/startup/clock`とbagの`_unsynced_`名は履歴として書き換えない。
+
+PPSなしのNAV-PVTにはシリアル転送・driver・DDS・callback待ちの遅延が含まれる。
+中央値フィルタはばらつきを減らせるが固定遅延は除去できない。
+精度は実測前であり、ミリ秒精度やセンサ間のハードウェア同期を保証しない。
+`transport_delay_sec`は実測根拠のある場合だけ設定する。
+秒60の観測は保留するため、うるう秒を含む運用の精度は未検証。
+同じROS domainから送られた偽・再生NAV-PVTを完全には識別できないため、
+実機Coreとbag再生はdomainを分ける。本bridgeは通常のbag再生launchには含まれず、
+`use_sim_time=true`も拒否する。
+
+### Jetsonへの反映（開発PCでは登録しない）
+
+この処理は時計とsystemdを変更するため、車両停止・bag正常保存を先に確認する。
+GUIのSTOP等で走行制御、Mission/Debug bag、Coreを正常停止し、さらに次を実行する。
+未登録unitの停止エラーは、そのunitが存在しない場合だけ無視してよい。
+
+```bash
+sudo systemctl stop pm-gnss-discipline.service pm-gnss-chrony.service pm-gnss-clock.service
+# aptによる標準chronyの自動起動に備え、必ずCore等を停止した状態で導入する。
+sudo apt-get install chrony python3-serial python3-yaml
+
+cd ~/patasmonkey_ws
+source /opt/ros/foxy/setup.bash
+source ~/ros2_ws/install/setup.bash
+colcon build --packages-select pm_robot_manager pm_bringup --symlink-install
+source install/setup.bash
+sudo bash scripts/install_jetson_gnss_startup.sh
+sudo bash scripts/install_jetson_gnss_discipline.sh
+```
+
+登録scriptはCore・bag・モーター制御を起動しない。次回のCore開始に連動して
+専用chronyとbridgeが起動・停止する。通常の`chrony.service`、timesyncd、ntpは
+二重補正を防ぐため停止・disableする。既存`/etc/chrony/chrony.conf`は上書きしない。
+登録時の元の有効/稼働状態と専用設定は`/var/backups/pm-gnss-discipline/`へ保存する。
+時計補正サービスの障害はCoreの必須依存にはせず、手動運用を妨げない。
+
+起動後の確認は次で行う（Core自体の起動は既存GUI/boot運用に従う）。
+
+```bash
+systemctl status pm-gnss-chrony.service pm-gnss-discipline.service
+sudo chronyc -h /run/pm-gnss-discipline/chronyd.sock sources -v
+sudo chronyc -h /run/pm-gnss-discipline/chronyd.sock tracking
+ros2 topic echo /pm/clock/discipline
+journalctl -u pm-gnss-chrony.service -u pm-gnss-discipline.service
+```
+
+`sources`の`#* GNSS`は参照源選択、`tracking`は残差・周波数補正を示す。
+CPU/メモリはこの2 unitを含む全計算系で後日実測する。現段階では計測値を断定しない。
+継続補正だけを外す場合はCore停止後に専用drop-in
+`/etc/systemd/system/start-pm.service.d/pm-gnss-discipline.conf`を退避し、
+`sudo systemctl daemon-reload`する。起動前bootstrapの設定は残る。
+
+### 時計を変更しない開発PC試験
+
+Foxyコンテナでpackageをbuild/sourceした後、専用domainで次を実行する。
+`gnss_discipline_smoke.py`はchrony 3.5の起動時確認のためrootで実行し、
+chronydをdeveloperへ降格する。`-x`を必ず指定するためOS時計は変更しない。
+本番unitや実機センサは起動しない。
+
+```bash
+# コンテナ内、chronyバイナリが利用可能な場合
+ROS_DOMAIN_ID=91 python3 src/pm_robot_manager/test/gnss_discipline_smoke.py \
+  --chronyd /usr/sbin/chronyd --chronyc /usr/bin/chronyc --chrony-user developer
+```
 
 ## 接続status待受timeoutと制御DDS経路
 

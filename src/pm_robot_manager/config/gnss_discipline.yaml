@@ -1,0 +1,10 @@
+gnss_discipline:
+  ros__parameters:
+    navpvt_topic: /navpvt
+    socket_path: /run/pm-gnss-discipline/navpvt.sock
+    # 3連続UTC確認後もこの差を超える場合は、service再起動まで補正を保留する。
+    max_offset_sec: 0.5
+    max_accuracy_sec: 0.1
+    # 解epoch→callbackの実測済み遅延[s]だけを設定する。既定0は未校正。
+    transport_delay_sec: 0.0
+    stale_after_sec: 3.0

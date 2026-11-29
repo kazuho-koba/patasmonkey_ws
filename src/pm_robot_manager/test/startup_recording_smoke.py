@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -27,10 +28,20 @@ def main():
     root = Path(tempfile.mkdtemp(prefix='pm_startup_smoke_'))
     output = root/'bag'
     status_file = root/'status.json'
+    fallback = '--no-gnss' in sys.argv
+    required = '[/startup_test,/fix,/navpvt]' if fallback else '[/startup_test]'
+    if fallback:
+        # 実時計には触れず、bootでGNSS未取得だったという明示状態だけを模擬する。
+        from pm_robot_manager import startup_readiness
+        startup_readiness.clock_status = lambda: {
+            'source': 'unsynchronized_estimate', 'position_available': False}
     rclpy.init(args=['--ros-args', '-p', 'bag_stable_sec:=2.0',
                      '-p', 'bag_status_file:='+str(status_file),
-                     '-p', 'required_recorded_topics:=[/startup_test]'])
+                     '-p', 'required_recorded_topics:='+required])
     gate = StartupReadiness()
+    assert gate.manual_fallback == fallback
+    if fallback:
+        assert gate.topics.required == ['/startup_test']
     source = rclpy.create_node('startup_smoke_source')
     executor = SingleThreadedExecutor()
     executor.add_node(gate)

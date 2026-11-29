@@ -1,0 +1,4 @@
+# 有効なUTCの取得を待つ最大秒。0は無期限（GNSS必須運用用）。
+gnss_timeout_sec: 15.0
+# 未取得時は未同期を明記し、GNSSに依存しない手動操縦・記録へ進む。
+allow_without_gnss: true

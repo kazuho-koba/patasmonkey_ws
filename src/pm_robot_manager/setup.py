@@ -12,7 +12,8 @@ setup(
         ('share/' + package_name, ['package.xml', 'README.md']),
         ('share/' + package_name + '/config',
          ['config/robot_manager.yaml', 'config/control_dds_udp.xml',
-          'config/startup_readiness.yaml']),
+          'config/startup_readiness.yaml', 'config/gnss_startup.yaml',
+          'config/gnss_discipline.yaml', 'config/chrony_gnss.conf']),
         ('share/' + package_name + '/systemd',
          ['systemd/pm-robot-manager.service',
           'systemd/pm-robot-manager.sudoers',
@@ -31,6 +32,7 @@ setup(
         'console_scripts': [
             'robot_manager = pm_robot_manager.robot_manager:main',
             'wait_bag_clock = pm_robot_manager.wait_bag_clock:main',
+            'gnss_discipline = pm_robot_manager.gnss_discipline:main',
             'stop_bag_wait = pm_robot_manager.stop_bag_wait:main',
             'startup_readiness = pm_robot_manager.startup_readiness:main',
             'check_start_authorization = pm_robot_manager.start_authorization:main',

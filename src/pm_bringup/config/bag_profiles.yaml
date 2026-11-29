@@ -4,6 +4,9 @@ mission:
   # 実機の操縦開始条件・待機理由も観測と対応付けて残す。
   - /pm/startup/status
   - /pm/startup/ready
+  - /pm/startup/clock
+  # 継続時刻補正の送信状態。同期成立自体はchronycで別途確認する。
+  - /pm/clock/discipline
   - /pm/vehicle/status
   - /oak/stereo/left/image_raw
   - /oak/stereo/right/image_raw

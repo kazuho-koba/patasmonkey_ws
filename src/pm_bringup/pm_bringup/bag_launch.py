@@ -1,11 +1,11 @@
 """mission/debug recorderの共通launch定義。runtime制御ノードは起動しない。"""
-from datetime import datetime
 from pathlib import Path
 from ament_index_python.packages import get_package_prefix
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from pm_bringup.dds_transport import launch_transport_actions
+from pm_bringup.boot_clock import automatic_trial_name
 
 
 def create_bag_launch(profile):
@@ -28,7 +28,7 @@ def create_bag_launch(profile):
             raise RuntimeError('bulk_sidecarはmission専用でimu_sidecarと同時指定できません')
         # 時刻確認後の実行段階で命名し、launch定義の生成時刻を固定しない。
         if not values['bag_name']:
-            values['bag_name'] = 'rosbag2_'+datetime.now().strftime('%Y_%m_%d-%H_%M_%S')
+            values['bag_name'] = automatic_trial_name()
         if not values['bag_name'] or Path(values['bag_name']).name != values['bag_name']:
             raise RuntimeError('bag_nameは空でない単一のディレクトリ名を指定してください')
         output = Path(values['bag_directory']).expanduser() / values['bag_name']

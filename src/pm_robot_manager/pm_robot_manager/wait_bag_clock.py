@@ -3,7 +3,7 @@ import os
 import subprocess
 import time
 from datetime import datetime
-from pm_robot_manager.gnss_clock import proof_ready
+from pm_robot_manager.gnss_clock import proof_ready, clock_status
 
 
 def wait_clock(timeout, minimum_year, now=datetime.now, monotonic=time.monotonic,
@@ -51,4 +51,7 @@ def main():
     minimum_year = int(os.environ.get('PM_BAG_CLOCK_MIN_YEAR', '2020'))
     if timeout < 0 or minimum_year < 1970:
         raise ValueError('時刻確認の待機秒数または判定年が不正です')
+    if clock_status().get('source') == 'unsynchronized_estimate':
+        print('bag: GNSS未同期の明示的な手動運用。絶対UTC未確定として記録します', flush=True)
+        raise SystemExit(0)
     raise SystemExit(wait_clock(timeout, minimum_year))
