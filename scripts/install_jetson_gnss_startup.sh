@@ -3,15 +3,19 @@
 # 正版は開発PCのソース。Jetsonへ通常デプロイ/build後にrootで登録する。
 set -euo pipefail
 [[ "$EUID" -eq 0 ]] || { echo 'sudoで実行してください' >&2; exit 1; }
-# systemdのrootサービスはnvidiaの~/.localを参照しない。登録前に同じsystem Pythonの
-# 依存を確認し、設定変更後のimport失敗でCoreを起動不能にしない。-Iで個人環境を除外する。
+# 権限を持つサービスはsystem Pythonの-Iで個人環境を除外する。登録前も同じ条件で
+# 依存を確認し、設定変更後のimport失敗でCoreを起動不能にしない。
 if ! /usr/bin/python3 -I -c 'import serial; import yaml'; then
     echo 'GNSS起動サービス用のsystem Python依存が不足しています。登録は行いません。' >&2
     echo 'sudo apt-get install python3-serial python3-yaml を実行してから再登録してください。' >&2
     exit 1
 fi
+# ユーザー全体への権限追加はせず、このserviceにだけdialoutを補助groupとして与える。
+id nvidia >/dev/null
+getent group nvidia >/dev/null
+getent group dialout >/dev/null
 startup_workspace="${1:-/home/nvidia/patasmonkey_ws}"
-for unit in start-pm.service pm-mission-bag.service pm-vehicle-control.service; do
+for unit in start-pm.service pm-mission-bag.service pm-debug-bag.service pm-vehicle-control.service pm-gnss-clock.service; do
     state="$(systemctl is-active "$unit" || true)"
     case "$state" in active|activating|deactivating)
         echo "$unit が稼働中です。正常停止後に登録してください" >&2; exit 1;;
@@ -40,7 +44,21 @@ Before=start-pm.service pm-mission-bag.service
 After=nvrtc-sync-boot.service
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /usr/local/libexec/pm_gnss_clock.py --config $startup_config
+User=nvidia
+Group=nvidia
+SupplementaryGroups=dialout
+Environment=HOME=/home/nvidia
+# 時計変更だけを許可する。Python実行ファイル全体へのsetcapやsudo権限追加はしない。
+CapabilityBoundingSet=CAP_SYS_TIME
+AmbientCapabilities=CAP_SYS_TIME
+NoNewPrivileges=yes
+# 設定済み証拠だけを所有者専用のruntime directoryへ書き込む。
+RuntimeDirectory=pm-gnss-clock
+RuntimeDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/run/pm-gnss-clock
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/pm_gnss_clock.py --config $startup_config
 TimeoutStartSec=infinity
 RemainAfterExit=yes
 EOF

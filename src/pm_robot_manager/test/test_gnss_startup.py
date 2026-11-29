@@ -97,3 +97,40 @@ def test_gnss_proof_rejects_another_boot_and_clock_step(tmp_path, monkeypatch):
     data['utc'] = 2000.
     path.write_text(json.dumps(data))
     assert not proof_ready(path)
+
+
+def test_nonroot_runtime_proof_and_utc_setting(tmp_path, monkeypatch):
+    """非rootで書けるruntime領域へatomic保存する。実際の時計変更は置換する。"""
+    import json
+    from pm_robot_manager import gnss_clock
+    changes = []
+    monkeypatch.setattr(gnss_clock.time, 'monotonic', lambda: 110.)
+    monkeypatch.setattr(gnss_clock.time, 'time', lambda: 1010.)
+    monkeypatch.setattr(gnss_clock.time, 'clock_settime', lambda clock, value: changes.append(value))
+    path = tmp_path/'utc.json'
+    gnss_clock.apply_utc(1000., 100., path)
+    assert changes == [1010.]
+    assert json.loads(path.read_text())['utc'] == 1000.
+    assert gnss_clock.proof_ready(path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['utc.json']
+
+
+def test_missing_runtime_directory_does_not_change_clock(tmp_path, monkeypatch):
+    """書込み先がなければ時計変更より先に失敗し、UART待機に戻らない。"""
+    from pm_robot_manager import gnss_clock
+    changes = []
+    monkeypatch.setattr(gnss_clock.time, 'clock_settime', lambda *args: changes.append(args))
+    with pytest.raises(RuntimeError, match='証拠保存'):
+        gnss_clock.apply_utc(1000., 100., tmp_path/'missing/utc.json')
+    assert changes == []
+
+
+def test_clock_permission_failure_removes_temporary_file(tmp_path, monkeypatch):
+    """CAP_SYS_TIME不足は明示失敗とし、未完の証拠ファイルを残さない。"""
+    from pm_robot_manager import gnss_clock
+    def denied(*args):
+        raise PermissionError('CAP_SYS_TIMEなし')
+    monkeypatch.setattr(gnss_clock.time, 'clock_settime', denied)
+    with pytest.raises(RuntimeError, match='CAP_SYS_TIME'):
+        gnss_clock.apply_utc(1000., 100., tmp_path/'utc.json')
+    assert list(tmp_path.iterdir()) == []

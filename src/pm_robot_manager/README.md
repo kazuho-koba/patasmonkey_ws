@@ -86,6 +86,8 @@ Core・Mission/Debug bag・走行制御は事前に正常停止する。登録�
 
 ```bash
 # Jetsonホスト。前提: pm_config、pm_control、pm_robot_manager、pm_recording、pm_bringupを反映・build済み。
+# Core・bag・走行が停止済みであることを確認してから、時刻serviceも停止する。
+sudo systemctl stop pm-gnss-clock.service
 sudo apt-get install python3-serial python3-yaml
 sudo bash ~/patasmonkey_ws/scripts/install_jetson_gnss_startup.sh
 ```
@@ -123,8 +125,16 @@ ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中�
 
 変更は開発PC側のソース。実機反映・電源投入・衛星取得・jerk・非駆動受入試験は別途必要。
 GNSS未接続・モーター給電OFFでは条件を満たせないことが正常動作となる。
-GNSS時刻serviceはrootの`/usr/bin/python3`で動くため、nvidiaの`pip --user`依存は使えない。
-登録時にsystem Pythonのserial/yamlを検査し、不足時は設定変更前に停止する。
+GNSS時刻serviceは`User=nvidia`と補助group`dialout`で動かし、必要な
+`CAP_SYS_TIME`だけを`AmbientCapabilities`/`CapabilityBoundingSet`で付与する。
+ユーザー全体やPython実行ファイルへの権限付与はしない。helperはroot所有で配置し、
+`/usr/bin/python3 -I`で個人領域のmodule/PYTHONPATHを除外して実行する。
+`python3-serial`と`python3-yaml`はsystem環境に必要。OS側に導入済みなら再導入は不要。
+登録時に同じ条件で依存を検査し、不足時は設定変更前に停止する。
+設定済み証拠はsystemdがnvidia所有・0700で用意する`/run/pm-gnss-clock/utc.json`へ
+atomic保存する。一般filesystemは`ProtectSystem=strict`、homeはread-onlyとし、
+サービスの書込み先をこのruntime directoryに限定する。
+この変更の反映にはpm_robot_managerのbuildとGNSS登録スクリプトの再実行が必要。
 登録前設定とNTP状態は`/var/backups/pm-gnss-startup/`へ保存する。
 時刻源をGNSSから戻す場合は、Core/記録を止めてdrop-inを復元してからNTP等を再設定する。
 稼働中のROS時計をstepさせない。

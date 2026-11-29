@@ -9,7 +9,37 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import os
+import tempfile
 import time
+
+
+PROOF_PATH = Path('/run/pm-gnss-clock/utc.json')
+
+
+def apply_utc(utc, received, proof_path=PROOF_PATH):
+    """service専用のCAP_SYS_TIMEで時計を設定し、同じbootの証拠をatomic保存する。
+
+    runtime directoryはsystemdがnvidia所有で用意する。時計を変更する前に保存用の
+    一時ファイルを開き、保存先の権限不足を先に検出する。個人領域へのfallbackはしない。
+    """
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=str(proof_path.parent), delete=False) as stream:
+            temporary = Path(stream.name)
+            # OS/ROSはUTC基準。JST表示のために9時間を加算する処理は入れない。
+            time.clock_settime(time.CLOCK_REALTIME, utc+time.monotonic()-received)
+            json.dump({'utc': utc, 'source': 'UBX-NAV-PVT', 'monotonic': received,
+                       'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(str(temporary), str(proof_path))
+    except OSError as exc:
+        # 時計変更/保存失敗をUART接続待ちと誤認し、時計を繰り返しstepしない。
+        raise RuntimeError('GNSS時計の設定または証拠保存に失敗しました: '+str(exc)) from exc
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
 
 
 def checksum(data):
@@ -136,11 +166,7 @@ def main():
                             # serial転送遅延やPPS精度は保証しない。OSとROSにはUTCを設定し、
                             # JSTはOS timezoneで表示する。9時間の加算はしない。
                             if not args.check_only:
-                                time.clock_settime(time.CLOCK_REALTIME, utc+time.monotonic()-received)
-                                proof = Path('/run/pm-gnss-clock.json')
-                                proof.write_text(json.dumps({'utc': utc, 'source': 'UBX-NAV-PVT',
-                                    'monotonic': received,
-                                    'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}))
+                                apply_utc(utc, received)
                             print('GNSS UTC確認: '+datetime.fromtimestamp(
                                 utc, timezone.utc).isoformat(), flush=True)
                             return
@@ -153,7 +179,7 @@ def main():
     raise SystemExit('GNSS UTC取得の待機時間を超えました')
 
 
-def proof_ready(proof_path=Path('/run/pm-gnss-clock.json')):
+def proof_ready(proof_path=PROOF_PATH):
     """同じbootでGNSS設定済みかを検証し、bagの不要なNTP待ちを省く。
 
     年が正しそうという判定とは区別する。設定後にOS時計が別時刻へstepした場合も拒否。
