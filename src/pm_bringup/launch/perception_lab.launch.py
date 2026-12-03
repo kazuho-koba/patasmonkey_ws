@@ -39,6 +39,8 @@ def generate_launch_description():
         DeclareLaunchArgument('drive',default_value='false',description='trueだけJoy手動操縦を有効化。plannerは常に表示専用'),
         DeclareLaunchArgument('start_stack',default_value='true',description='falseは外部のセンサ・TF・認識mapを表示する試験用'),
         DeclareLaunchArgument('gui',default_value='true'),DeclareLaunchArgument('rviz',default_value='true'),
+        DeclareLaunchArgument('mode',default_value='obstacle_only',
+            choices=['obstacle_only','full_terrain'],description='RVizと表示用MPPIが初期表示するコスト'),
         DeclareLaunchArgument('params_file',default_value=str(config/'planner_perception.yaml')),
         DeclareLaunchArgument('vio_config_file',default_value=str(config/'oak_d_s2/estimator_config1.yaml')),
         GroupAction(condition=IfCondition(LaunchConfiguration('start_stack')),actions=[
@@ -56,7 +58,8 @@ def generate_launch_description():
                     'imu_input_diagnostics':False,'save_total_state':False,
                     'record_timing_information':False}]),
         ]),
-        Node(package='pm_planner',executable='perception_preview',output='screen'),
+        Node(package='pm_planner',executable='perception_preview',output='screen',
+             parameters=[{'mode':LaunchConfiguration('mode')}]),
         panel,
         Node(package='rviz2',executable='rviz2',arguments=['-d',str(perception/'rviz/perception_lab.rviz')],
              condition=IfCondition(LaunchConfiguration('rviz'))),

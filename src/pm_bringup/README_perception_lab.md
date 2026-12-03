@@ -201,3 +201,32 @@ JSONの`distance_m`、`speed_mps`、`cap_mps`は同じ制御区間順。
 表示用の採用軌道だけを約2Hzで生成し、MPPI候補全体は配信しない。
 この可視化は速度指令を出さず、Joy操縦を制限しない。
 GUIのYAML保存は認識設定のみであり、plannerの変更を永続化する場合は正本を編集する。
+
+オンライン起動時も `mode:=obstacle_only`（既定）または `mode:=full_terrain` を指定できます。
+
+```bash
+ros2 launch pm_bringup perception_lab.launch.py drive:=false mode:=full_terrain
+```
+
+GUIでは「表示・予測に使うcost」を選び、「cost切替・予測設定だけ適用（mapは保持）」を
+押します。RVizの選択コストマップと表示用MPPIの入力が切り替わります。
+
+## 起動GUIから入力を選ぶ
+
+`pm_gui`をビルドしてワークスペースをsourceした後、次を実行します。
+
+```bash
+ros2 run pm_gui perception_lab_launcher
+```
+
+「入力」でオンライン（手押し）またはオフライン（bag再生）を選びます。
+オフラインでは、`metadata.yaml`のあるbagフォルダを選択します。
+パス欄には記録ファイル（MCAP／SQLite）のパスも入力できます。
+「初期表示」で障害物のみまたはフル路面評価を選び、「起動」を押します。
+入力を変更する場合は「停止」を押し、終了後に選び直して起動します。
+10月30日の例は[bag再生の手順](README_perception_bag_lab.md)を参照してください。
+CameraInfoのない旧bagには、同手順の`old_bag`付きCLI起動を使います。
+
+起動後の設定GUIで「map保持範囲の向き」を選び、「適用（認識mapを消去して再観測）」
+を押すと、`body_aligned`と`odom_aligned`が切り替わります。
+経路予測はRVizの「Planned speed」に表示し、Displays欄で表示のオン／オフを切り替えます。

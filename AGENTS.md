@@ -91,3 +91,14 @@ records are created within the same second, add a distinguishing suffix.
 Include only the relevant user prompt(s), verbatim, and the exact final
 response. Do not include internal reasoning or raw tool output; do not create a
 record for an aborted request with no final response.
+
+
+## Documentation
+
+For Japanese documentation, reports, README files, and code comments:
+
+- Follow the `technical-writing-ja` skill.
+- Read `docs/writing/TERMINOLOGY.md` before writing.
+- Follow `docs/writing/EXAMPLES.md` when available.
+- Keep terminology consistent across packages and documents.
+- Verify documentation against actual implementation and test results.

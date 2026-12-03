@@ -2,6 +2,7 @@
 import numpy as np
 import pytest
 from pm_evaluation.obstacle_clear_experiment import ObstacleClearExperiment
+from pm_perception.independent_obstacles import IndependentObstacles
 
 
 def surface(one_sided=False, height=0., count=3):
@@ -86,3 +87,12 @@ def test_upper_surface_can_false_clear_when_true_ground_is_hidden():
         update(m,surface(True,height=.2),3)
     assert models[0].cells[(0,0)]['obstacle']==100
     assert models[1].cells[(0,0)]['obstacle']==0
+
+
+def test_production_default_accepts_one_sided_plane_for_clear():
+    """通常のクラスでも、前後supportが不足する低い再観測で解除する。"""
+    model=IndependentObstacles()
+    update(model,np.vstack((surface(),[[.05,.05,.2]])),1)
+    update(model,surface(True),2)
+    update(model,surface(True),3)
+    assert model.cells[(0,0)]['obstacle']==0

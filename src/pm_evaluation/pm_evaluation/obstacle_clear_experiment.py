@@ -19,8 +19,8 @@ class ObstacleClearExperiment(IndependentObstacles):
         仮方式も局所平面の係数が全て有限であることを要求する。欠測を平面ゼロに
         置換しない。strict側の条件も記録し、追加受理の理由を事後確認できるようにする。
         """
-        strict=super()._clear_support_valid(features,row,col)
-        plane=all(np.isfinite(features[k][row,col]) for k in ('plane_a','plane_b','plane_c'))
+        strict=all(np.isfinite(features[k][row,col]) for k in ('slope_deg','roughness','step_height'))
+        plane=super()._clear_support_valid(features,row,col)
         key=tuple(np.rint(self.origin/self.res).astype(int)+[col,row])
         self.checks[key]=dict(strict=bool(strict),plane=bool(plane),
             support=int(features['support_count'][row,col]),

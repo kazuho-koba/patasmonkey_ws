@@ -33,12 +33,12 @@ class IndependentObstacles:
         self.counters=dict(hits=0,cleared=0,overflow=0)
 
     def _clear_support_valid(self, features, row, col):
-        """解除用の周辺観測条件。通常運用は従来の３指標全成立を維持する。
+        """解除用の高さの基準として、局所平面の係数が有限であることを確認する。
 
-        オフライン試験ではこの判定だけを差し替える。点数、最小z、最大相対高さ、
-        N観測窓や新しい危険の即時反映は共通処理に残し、比較条件を混ぜない。
+        step用の前後セルが不足していても、局所平面からの高さを解除窓に使える。
+        最大相対高さ、点数、過去の最小zとの差は呼び出し側で確認する。
         """
-        return all(np.isfinite(features[k][row,col]) for k in ('slope_deg','roughness','step_height'))
+        return all(np.isfinite(features[k][row,col]) for k in ('plane_a','plane_b','plane_c'))
 
     def retention_window(self, center, yaw):
         """保持領域と、それを包むodom軸固定の配列範囲を撮像時刻のposeから求める。

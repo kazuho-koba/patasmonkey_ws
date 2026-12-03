@@ -26,6 +26,7 @@ setup(
     entry_points={
         'console_scripts': [
             'perception_lab = pm_gui.perception_lab:main',
+            'perception_lab_launcher = pm_gui.perception_lab_launcher:main',
             'operator_console = pm_gui.operator_console:main',
         ],
     },

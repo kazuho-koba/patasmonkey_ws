@@ -42,18 +42,9 @@ class MissionMap(QWidget):
         # 既存画像だけを拡大し、点の座標変換は表示zoomの精度を維持する。
         self.tile_max_zoom = max(1, min(30, int(config.get('tile_max_zoom', 19))))
         self.max_zoom = max(self.tile_max_zoom, min(30, int(config.get('max_zoom', 26))))
-        zoom = float(config.get('zoom', 3))
-        scale = config.get('initial_scale_denominator')
-        if scale is not None:
-            # 1:NのNからm/logical pixelへ換算。緯度による地上分解能の違いも考慮する。
-            # 実際の画面寸法はOSのDPI設定に依存するため、物理縮尺の厳密保証ではない。
-            scale = float(scale)
-            if not math.isfinite(scale) or scale <= 0.0:
-                raise ValueError('initial_scale_denominatorは正の有限値で指定してください')
-            meters_per_pixel = scale * 0.0254 / max(1, self.logicalDpiX())
-            zoom = math.log2(2 * math.pi * 6378137 * math.cos(math.radians(self.center[0]))
-                             / (256 * meters_per_pixel))
-        self.zoom = max(1.0, min(float(self.max_zoom), zoom))
+        self.startup_zoom = float(config.get('zoom', 3))
+        self.startup_scale = config.get('initial_scale_denominator')
+        self.apply_startup_scale()
         self.points = []
         self.selected = -1
         self.vehicle = None
@@ -63,6 +54,21 @@ class MissionMap(QWidget):
         self._dragged = False
         self.setMinimumSize(260, 240)
         self.setMouseTracking(True)
+
+    def apply_startup_scale(self, fallback_zoom=None):
+        """現在の中心緯度と論理DPIを使って初期縮尺を設定する。"""
+        zoom = self.startup_zoom if fallback_zoom is None else fallback_zoom
+        scale = self.startup_scale
+        if scale is not None:
+            # 1:NのNからm/logical pixelへ換算。緯度による地上分解能の違いも考慮する。
+            # 実際の画面寸法はOSのDPI設定に依存するため、物理縮尺の厳密保証ではない。
+            scale = float(scale)
+            if not math.isfinite(scale) or scale <= 0.0:
+                raise ValueError('initial_scale_denominatorは正の有限値で指定してください')
+            meters_per_pixel = scale * 0.0254 / max(1, self.logicalDpiX())
+            zoom = math.log2(2 * math.pi * 6378137 * math.cos(math.radians(self.center[0]))
+                             / (256 * meters_per_pixel))
+        self.set_zoom(zoom)
 
     def set_route(self, points, selected):
         self.points = points

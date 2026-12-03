@@ -68,7 +68,8 @@ def setup(context):
              output='screen',parameters=[params,overrides]),
         # bagのwheel/Witの初期座標で再計算するため、磁気方位初期化のREADYは要求しない。
         Node(**preview_node,output='screen',
-             parameters=[dict(sim,require_heading_ready=False,reference_mode=LaunchConfiguration('reference_mode'))]),
+             parameters=[dict(sim,require_heading_ready=False,reference_mode=LaunchConfiguration('reference_mode'),
+                              mode=LaunchConfiguration('mode'))]),
         panel,
         Node(package='rviz2',executable='rviz2',parameters=[sim],
              arguments=['-d',str(perception/'rviz/perception_lab.rviz')],
@@ -98,6 +99,8 @@ def generate_launch_description():
         DeclareLaunchArgument('vio_source',default_value='auto',description='auto/raw/recorded。autoはraw odomimu優先'),
         DeclareLaunchArgument('reference_mode',default_value='current_pose',description='current_pose:各再生地点からの直進 / fixed_start:初期直線を固定'),
         DeclareLaunchArgument('planning_probe_dir',default_value='',description='非空時だけ実計画入力を保存する診断nodeを使用。新しい出力ディレクトリを指定'),
+        DeclareLaunchArgument('mode',default_value='obstacle_only',
+            choices=['obstacle_only','full_terrain'],description='RVizと表示用MPPIが初期表示するコスト'),
         DeclareLaunchArgument('params_file',default_value=str(config/'planner_perception.yaml')),
         DeclareLaunchArgument('gui',default_value='true'),DeclareLaunchArgument('rviz',default_value='true'),
         OpaqueFunction(function=setup),

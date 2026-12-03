@@ -297,7 +297,7 @@ class MissionWindow(QMainWindow):
         if (self._first_fix and not self.document['waypoints']
                 and self.config['map'].get('center_on_first_fix', True)):
             self.map.set_center(latitude, longitude)
-            self.map.set_zoom(int(self.config['map'].get('vehicle_zoom', 17)))
+            self.map.apply_startup_scale(self.config['map'].get('vehicle_zoom', 17))
         self._first_fix = False
         self.map.update()
 

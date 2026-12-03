@@ -33,6 +33,20 @@ CameraInfoを含む通常のbagは以下でよい。MCAP・SQLiteのbagディレ
 ros2 launch pm_bringup perception_bag_lab.launch.py bag:=/absolute/path/to/bag
 ```
 
+10月30日の記録は、時刻別のbagディレクトリを指定します。例えば15時09分の記録には
+depthのCameraInfo、カラー画像、wheel odometry、Wit IMU、OpenVINSの出力と固定TFが含まれます。
+
+```bash
+ros2 launch pm_bringup perception_bag_lab.launch.py \
+  bag:=/workspaces/patasmonkey_ws/bags/rosbag2_2026_10_30-homearound/rosbag2_2026_10_30-15_09_03 \
+  mode:=full_terrain
+```
+
+`mode:=obstacle_only`では障害物コストを、`mode:=full_terrain`では障害物とslope・roughness・stepを
+統合したコストを表示します。再生中はGUIの「表示・予測に使うcost」で選び、
+「cost切替・予測設定だけ適用（mapは保持）」を押すと、同じ観測履歴から切り替えられます。
+一時停止中に切り替えた場合は、再生を再開して次の表示更新を待ちます。
+
 既存のROS stackや別bag playerは止めてから起動する。
 同一ROS domainでオンライン系と同時起動すると、同じtopic・TF・`/clock`が衝突する。
 
@@ -48,6 +62,7 @@ wheel odometryも記録済みを入力とし、motor_stateからの再計算で�
 
 |引数|既定値|用途|
 |---|---|---|
+|`mode`|`obstacle_only`|障害物のみ／`full_terrain`で路面評価込み|
 |`vio_source`|`auto`|raw odomimuを優先。`raw`／`recorded`で明示選択|
 |`old_bag`|`false`|照合済み旧OAKのintrinsics fallbackとoptical frame補正|
 |`params_file`|pm_configのplanner_perception.yaml|現在の通常運用設定|
