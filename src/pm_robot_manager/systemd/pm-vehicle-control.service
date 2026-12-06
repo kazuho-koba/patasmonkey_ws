@@ -14,6 +14,8 @@ ExecCondition=/bin/bash -lc 'source /opt/ros/foxy/setup.bash && source /home/nvi
 ExecStart=/bin/bash -lc 'source /opt/ros/foxy/setup.bash && source /home/nvidia/ros2_ws/install/setup.bash && source /home/nvidia/patasmonkey_ws/install/setup.bash && exec /home/nvidia/patasmonkey_ws/scripts/run_ros_launch.sh pm_bringup pm_drive.launch.py'
 # boot時は起動するが、異常終了後は自動で走行を再許可しない。
 Restart=no
+# 制御プロセス終了後にUSBで両軸を確認する。USB呼び出しの停滞も失敗にする。
+ExecStopPost=/bin/bash -lc 'source /opt/ros/foxy/setup.bash && source /home/nvidia/ros2_ws/install/setup.bash && source /home/nvidia/patasmonkey_ws/install/setup.bash && exec timeout 10s python3 -m pm_control.verify_odrive_idle'
 KillMode=control-group
 KillSignal=SIGINT
 SuccessExitStatus=130 143

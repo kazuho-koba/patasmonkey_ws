@@ -563,15 +563,24 @@ class RobotManager(Node):
             time.sleep(0.25)
 
     def _stop_vehicle(self):
-        """速度変換とvehicle interfaceへSIGINTを送り、IDLE処理後の終了を待つ。"""
+        """走行サービスを停止し、systemdの終了結果とROSノードの消失を確認する。"""
         state = self._unit_state('vehicle')
         if state == 'unknown':
             raise RuntimeError('走行unitの正常停止を確認できません: '+state)
         if state != 'inactive':
+            # systemdの停止猶予に加え、終了後のUSB確認（最大10秒）を待つ。
             result = self._systemctl('stop', self.units['vehicle'],
-                                     timeout=self.shutdown_timeout+5.0)
-            if result.returncode != 0 or self._unit_state('vehicle') != 'inactive':
+                                     timeout=self.shutdown_timeout+15.0)
+            if result.returncode != 0:
                 raise RuntimeError(result.stderr.strip() or '走行用launchの正常終了を確認できません')
+        # systemctl stopの成功は停止ジョブの完了を示す。ExecStopPostの失敗はResultで確認する。
+        result = subprocess.run(
+            ['systemctl', 'show', self.units['vehicle'], '--property=Result', '--value'],
+            capture_output=True, text=True, timeout=5, check=False)
+        if (result.returncode != 0 or result.stdout.strip() != 'success'
+                or self._unit_state('vehicle') != 'inactive'):
+            raise RuntimeError('走行用サービスの正常停止・ODrive IDLEを確認できません。'
+                               'pm-vehicle-control.serviceのjournalを確認してください')
         # unit停止だけでSTARTを再許可せず、ROS graphへの終了通知も待つ。
         self._wait_vehicle_nodes_gone(self.shutdown_timeout)
         with self._lock:
