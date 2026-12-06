@@ -32,6 +32,7 @@ setup(
         'console_scripts': [
             'robot_manager = pm_robot_manager.robot_manager:main',
             'wait_bag_clock = pm_robot_manager.wait_bag_clock:main',
+            'wait_oak_recording = pm_robot_manager.wait_oak_recording:main',
             'gnss_discipline = pm_robot_manager.gnss_discipline:main',
             'stop_bag_wait = pm_robot_manager.stop_bag_wait:main',
             'startup_readiness = pm_robot_manager.startup_readiness:main',

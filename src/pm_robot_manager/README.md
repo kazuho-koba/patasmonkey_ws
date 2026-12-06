@@ -92,9 +92,9 @@ sudo apt-get install python3-serial python3-yaml
 sudo bash ~/patasmonkey_ws/scripts/install_jetson_gnss_startup.sh
 ```
 
-起動順はGNSS UTC取得（未取得時は既定15秒で手動運用へ）→Core/センサ/VO/記録/ODrive接続→方位・VO初期化と
-記録安定化→新しい中立指令確認→駆動許可。方位初期化は車輪静止を使うので、
-ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中はIDLEを維持する。
+起動時刻を設定してから、Core・センサ・VO・記録・ODrive接続を開始する。
+手動操縦では必須データの記録が安定した後、新しい中立指令を受けて駆動を許可する。
+自律走行の準備には、方位初期化とローカルオドメトリを確認する。
 
 - GNSS bootstrapは`pm_config/config/ublox_f9p.yaml`のdeviceとuart1.baudrateを読む。
   Coreより前にUARTを一時所有し、UBX NAV-PVTの日時有効flag・UTC確定・精度100 ms以内を
@@ -121,23 +121,25 @@ ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中�
   初期化を待ち、VO整列もそのREADY後に行う。GNSS位置を使う実行管理/経路計画は起動せず、
   ローカル手動操縦だけを対象とする。UTCだけ有効で位置未確定の場合もこの運用を選ぶ。
   受信機のdeviceが存在すればraw GNSS記録は継続するが、位置融合や時計更新は再開しない。
-- VOは既存のjerk待ちを維持する。車体を静止させ方位初期化がREADYになるのを待ち、
-  短いjerkを加える。VOの初期化成功を偽装したり、動かして初期化するために
-  モーターを先に許可したりはしない。jerkがなければ待機が続く。
-- `/pm/startup/status`（String JSON）に待機理由、`/pm/startup/ready`（Bool）に許可を1 Hz通知。
-  方位READY、OpenVINS healthがinitialized/running、新鮮なVO/local odometryが必要。
-- `config/startup_readiness.yaml`で記録安定化5秒、書込み停滞上限3秒、状態鮮度3秒、
-  odometry鮮度1秒、必須記録topicを設定できる。標準設定では画像4系統、OAK IMU、WIT IMU、
-  camera_info、wheel odometry、motor_state、VO/local odometry、navpvt、fix、TFの
-  writer件数が全て増えていることも必要。
-  ただしGNSSなしのbootでは`/fix`と`/navpvt`だけを必須条件から外す（15→13 topic）。
-  画像・IMU・車輪・VO等の記録と、5秒間の安定化は引き続き必要。
+- `/pm/startup/ready`（Bool）は手動操縦の準備を1 Hzで通知する。画像4系統、OAK IMU、
+  WIT IMU、CameraInfo、車輪オドメトリ、モーター状態、GNSSの書き込みと、
+  実ファイルの継続増加を確認する。GNSSなしで起動した場合は `/fix` と `/navpvt` を除外する。
+  `config/startup_readiness.yaml` の既定では記録安定化は5秒、書き込み停滞の上限は3秒。
+- `/pm/startup/autonomy_ready`（Bool）は、方位の初期化と、新しいローカルオドメトリ・TFの
+  記録も確認する。OpenVINSの初期化と出力は手動・自律とも開始条件に含めない。
+  VO出力が始まればMission bagの既存トピックとして記録する。
+  `/pm/startup/status`（String JSON）で手動と自律の準備状態を確認できる。
 - writerの1 Hz `writer_progress.yaml`と実bagサイズを確認し、起動ID変更・記録停止・
   必須topic停止・書込み停滞では安定期間をリセットして許可を取り消す。
   fsync/電源断耐性や個々の画像内容の正しさを保証するものではない。最終保存検証は従来どおり。
+- JetsonのMission bagサービスは記録を開始する前に、OAK-DのRGB・左右・深度画像、
+  IMUと2系統のCameraInfoを実際に受信できるか確認する。既定で最大35秒待ち、
+  期限までに揃わなければ未受信のトピックをログに出して停止する。
+  記録開始後の書き込みは引き続き準備監視で確認する。
 - 準備完了後、スティック中立のままenableボタンを押して新しい中立指令を送る。
   その後に操縦する。準備完了だけで保持済みのスティック入力を再生しない。
-  bag停止や初期化状態喪失では走行出力をゼロ/IDLEへ戻す。再許可後も新しい中立が必要。
+  bag停止では走行出力をゼロにしてIDLEへ戻す。再許可後も新しい中立指令が必要になる。
+  自己位置初期化の条件を失った場合は、自律指令の許可を取り消す。
   GUIのCoreだけの再開にbag/走行unitは自動連動しないため、それぞれ開始する。
 
 変更は開発PC側のソース。実機反映・電源投入・衛星取得・jerk・非駆動受入試験は別途必要。
@@ -263,7 +265,7 @@ GUI側は`pm_gui`を反映する。開発PCのmockでは実機やsystemdを操�
 ### ネットワークなしでの起動・操縦・記録
 
 1. F710のUSB受信機をJetsonへ接続し、スティックを中立にして電源を入れる。
-2. GNSS方式ではUTC確定後にCore・Mission bag・走行制御が開始する。初期化と記録安定化、
+2. GNSS方式ではUTC確定後にCore・Mission bag・走行制御が開始する。手動操縦は記録安定化と、
    ODrive接続後の新しい中立指令を確認するまで出力を許可しない。GUIのSTART操作は不要。
 3. 通常操縦は既存のenableボタン（番号4）を押してスティックを操作する。
    Turboボタン（番号1）も既存設定どおり有効。物理配置はF710のモード設定に依存する。

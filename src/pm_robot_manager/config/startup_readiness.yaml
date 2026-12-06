@@ -4,11 +4,12 @@ startup_readiness:
     bag_stable_sec: 5.0
     # writerのchunk flush間隔を許容する上限。超えた場合は安定期間を最初から数える。
     bag_max_write_gap_sec: 3.0
-    # 方位/VO health/recorder statusの受信鮮度と、odom受信・headerの鮮度上限[s]。
+    # 方位・記録状態と、ローカルオドメトリの受信・ヘッダーの鮮度上限[s]。
     status_timeout_sec: 3.0
     odom_timeout_sec: 1.0
     bag_status_file: /home/nvidia/.ros/pm_robot_manager/mission_bag_status.json
-    # publisher存在だけでなく、このtopic全てのwriter件数が増えていることを確認。
+    # 手動操縦は、以下のトピックの書き込み件数が増えていることを確認する。
+    # ローカルオドメトリと動的TFの記録は自律走行の準備条件として別に確認する。
     # GNSSなしと明示されたbootだけfix/navpvtを除外する。モーター給電OFFでは許可しない。
     required_recorded_topics:
       - /oak/depth/image_raw
@@ -21,8 +22,5 @@ startup_readiness:
       - /wit/imu
       - /wheel/odometry
       - /motor_state
-      - /ov_msckf/odomimu
-      - /odometry/local
       - /navpvt
       - /fix
-      - /tf

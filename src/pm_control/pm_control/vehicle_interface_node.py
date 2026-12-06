@@ -216,6 +216,8 @@ class VehicleInterfaceNode(Node):
         self._startup_ready_at = None
         self._startup_stop_pending = False
         self.create_subscription(Bool, '/pm/startup/ready', self.startup_ready_callback, 10)
+        self._startup_autonomy_ready_at = None
+        self.create_subscription(Bool, '/pm/startup/autonomy_ready', self.startup_autonomy_ready_callback, 10)
         self.declare_parameter('vehicle_status_topic', '/pm/vehicle/status')
         # 実状態の追加USB読み取りは受入試験用。通常運用の負荷は変えない。
         self.declare_parameter('motor_state_diagnostics', False)
@@ -379,6 +381,10 @@ class VehicleInterfaceNode(Node):
 
     def set_autonomy_enabled(self, request, response):
         """明示許可と旧指令破棄。新しいJoyが届いている間は再開を拒否する。"""
+        if request.data and not self.startup_autonomy_allowed():
+            response.success = False
+            response.message = '自律走行に必要な自己位置と記録の準備を待っています'
+            return response
         if request.data and self._joy_received_monotonic is not None and time.monotonic() - self._joy_received_monotonic < 0.3:
             response.success = False
             response.message = 'Joy指令が継続中のため自律走行を許可できません'
@@ -497,6 +503,17 @@ class VehicleInterfaceNode(Node):
         self._startup_ready = bool(msg.data)
         self._startup_ready_at = time.monotonic()
 
+    def startup_autonomy_ready_callback(self, msg):
+        """自己位置初期化を含む自律走行の準備通知だけを保持する。"""
+        self._startup_autonomy_ready_at = time.monotonic() if msg.data else None
+
+    def startup_autonomy_allowed(self):
+        """実機の起動監視を使う場合は、3秒以内の自律走行準備通知を要求する。"""
+        if not getattr(self, 'require_startup_ready', False):
+            return True
+        stamp = self._startup_autonomy_ready_at
+        return stamp is not None and time.monotonic() - stamp <= 3.0
+
     def command_selector(self):
         """check which command should be prioritized, from gamepad or autonomous driving software"""
         try:
@@ -506,6 +523,11 @@ class VehicleInterfaceNode(Node):
                     self._neutral_received_at = None
                     self._selected_cmd_vel = Twist()
                     return
+                # 自律走行用の自己位置の準備を失ったら、古い自律指令を破棄する。
+                if self._autonomy_enabled and not self.startup_autonomy_allowed():
+                    self._autonomy_enabled = False
+                    self.last_cmd_vel = None
+                    self.last_cmd_vel_time = None
                 allowed = (self._startup_ready and self._startup_ready_at is not None
                            and time.monotonic()-self._startup_ready_at <= 3.)
                 if not allowed:

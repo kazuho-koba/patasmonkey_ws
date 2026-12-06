@@ -15,7 +15,6 @@ import time
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from ament_index_python.packages import get_package_prefix
-from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import Odometry
 from std_msgs.msg import String, Bool
 
@@ -47,30 +46,31 @@ def main():
     executor.add_node(gate)
     executor.add_node(source)
     observed = []
+    autonomous = []
     subscription = source.create_subscription(Bool, '/pm/startup/ready',
                                                lambda msg: observed.append(msg.data), 10)
+    autonomy_subscription = source.create_subscription(
+        Bool, '/pm/startup/autonomy_ready', lambda msg: autonomous.append(msg.data), 10)
     data_pub = source.create_publisher(String, '/startup_test', 10)
     heading_pub = source.create_publisher(String, '/localization/initialization/status', 10)
-    health_pub = source.create_publisher(DiagnosticArray, '/ov_msckf/diagnostics/health', 10)
-    vo_pub = source.create_publisher(Odometry, '/ov_msckf/odomimu', 10)
     local_pub = source.create_publisher(Odometry, '/odometry/local', 10)
+    tf_pub = source.create_publisher(String, '/tf', 10)
     binary = Path(get_package_prefix('pm_recording'))/'lib/pm_recording/timing_recorder'
     log = (root/'recorder.log').open('w')
     child = subprocess.Popen([str(binary), '-o', str(output), '-s', 'mcap',
-                              '/startup_test'], stdout=log, stderr=subprocess.STDOUT)
+                              '/startup_test', '/odometry/local', '/tf'],
+                             stdout=log, stderr=subprocess.STDOUT)
     recording = True
+    publish_localization = False
 
     def publish():
         data_pub.publish(String(data='x'*100000))
-        heading_pub.publish(String(data='{"state":"READY"}'))
-        health = DiagnosticArray()
-        health.status = [DiagnosticStatus(name='OpenVINS/health', level=b'\x00',
-            values=[KeyValue(key='initialized', value='true'), KeyValue(key='state', value='running')])]
-        health_pub.publish(health)
-        odom = Odometry()
-        odom.header.stamp = source.get_clock().now().to_msg()
-        vo_pub.publish(odom)
-        local_pub.publish(odom)
+        if publish_localization:
+            heading_pub.publish(String(data='{"state":"READY"}'))
+            odom = Odometry()
+            odom.header.stamp = source.get_clock().now().to_msg()
+            local_pub.publish(odom)
+            tf_pub.publish(String(data='試験用の記録トピック'))
         status_file.write_text(json.dumps({'state': 'RECORDING' if recording else 'STOPPED',
             'output': str(output), 'invocation_id': 'smoke', 'stamp_unix_sec': time.time()}))
 
@@ -80,6 +80,12 @@ def main():
         while time.monotonic() < deadline:
             executor.spin_once(timeout_sec=0.1)
         assert observed and observed[0] is False and True in observed, observed
+        assert autonomous and not any(autonomous), autonomous
+        publish_localization = True
+        deadline = time.monotonic()+10
+        while not any(autonomous) and time.monotonic() < deadline:
+            executor.spin_once(timeout_sec=0.1)
+        assert observed[-1] is True and any(autonomous), (observed, autonomous)
         child.send_signal(signal.SIGINT)
         child.wait(timeout=30)
         assert child.returncode == 0
@@ -92,7 +98,8 @@ def main():
         while time.monotonic() < deadline:
             executor.spin_once(timeout_sec=0.1)
         assert observed and observed[-1] is False, observed
-        print('PASS: 記録安定化後だけ許可、停止後に許可取消。ARTIFACT_DIRECTORY', root)
+        assert autonomous[-1] is False, autonomous
+        print('PASS: VOなしで手動・自律の準備が成立し、記録停止後に両方取消。ARTIFACT_DIRECTORY', root)
     finally:
         if child.poll() is None:
             child.send_signal(signal.SIGINT)

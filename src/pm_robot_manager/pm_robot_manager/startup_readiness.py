@@ -1,4 +1,4 @@
-"""方位・VO・実ファイルへの記録継続を確認し、初期化完了を通知する。
+"""手動操縦の記録条件と、自律走行の自己位置初期化条件を通知する。
 
 モーターAPIや速度publisherは持たない。判定は単調時計で行い、許可通知が
 途絶えた場合はvehicle interface側が許可を失う。画像の追加購読はしない。
@@ -11,7 +11,6 @@ import time
 import rclpy
 import yaml
 from rclpy.node import Node
-from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 from std_msgs.msg import Bool, String
 from pm_robot_manager.gnss_clock import clock_status, manual_without_gnss
@@ -79,8 +78,7 @@ class StartupReadiness(Node):
                     'required_recorded_topics': ['/oak/depth/image_raw', '/oak/color/image_raw',
                         '/oak/stereo/left/image_raw', '/oak/stereo/right/image_raw',
                         '/oak/imu/data', '/oak/depth/camera_info', '/oak/color/camera_info',
-                        '/wit/imu', '/wheel/odometry', '/motor_state', '/ov_msckf/odomimu',
-                        '/odometry/local', '/navpvt', '/fix', '/tf'],
+                        '/wit/imu', '/wheel/odometry', '/motor_state', '/navpvt', '/fix'],
                     'bag_status_file': str(Path.home()/'.ros/pm_robot_manager/mission_bag_status.json')}
         for name, value in defaults.items():
             self.declare_parameter(name, value)
@@ -90,14 +88,19 @@ class StartupReadiness(Node):
             raise ValueError('待機時間と鮮度上限は正数が必要です')
         if not self.p['required_recorded_topics']:
             raise ValueError('必須記録topicは1つ以上必要です')
-        self.heading = self.vo_health = self.vo_odom = self.local_odom = None
+        self.heading = self.local_odom = None
         self.progress = BagProgress(self.p['bag_stable_sec'], self.p['bag_max_write_gap_sec'])
         self.topics = TopicProgress(self.p['required_recorded_topics'], self.p['bag_max_write_gap_sec'])
+        # 自律走行には使用中の自己位置と動的TFを記録する。動き出してから
+        # 初期化されるVOの出力は、どちらの走行モードでも開始条件にしない。
+        self.autonomy_topics = TopicProgress(
+            ['/odometry/local', '/tf'], self.p['bag_max_write_gap_sec'])
+        self.autonomy_progress = BagProgress(self.p['bag_stable_sec'], self.p['bag_max_write_gap_sec'])
         self.boot_clock = clock_status()
         self.manual_fallback = manual_without_gnss(self.boot_clock)
         if self.manual_fallback:
             # GNSSなしの起動が明示されたbootだけ、GNSS観測を必須記録条件から外す。
-            # 画像・IMU・車輪・VO等の記録は引き続き必要。欠測topicを捏造しない。
+            # 画像・IMU・車輪など、GNSSに依存しない入力の記録を確認する。
             self.topics.required = [topic for topic in self.topics.required
                                     if topic not in ('/fix', '/navpvt')]
         self.bag_stamp = None
@@ -106,13 +109,11 @@ class StartupReadiness(Node):
         self.progress_stamp = None
         self.progress_received = None
         self.ready_pub = self.create_publisher(Bool, '/pm/startup/ready', 10)
+        self.autonomy_pub = self.create_publisher(Bool, '/pm/startup/autonomy_ready', 10)
         self.status_pub = self.create_publisher(String, '/pm/startup/status', 10)
         self.create_subscription(String, '/localization/initialization/status', self.heading_cb, 10)
-        self.create_subscription(DiagnosticArray, '/ov_msckf/diagnostics/health', self.health_cb, 10)
-        self.create_subscription(Odometry, '/ov_msckf/odomimu',
-                                 lambda msg: self.odom_cb('vo_odom', msg), 10)
         self.create_subscription(Odometry, '/odometry/local',
-                                 lambda msg: self.odom_cb('local_odom', msg), 10)
+                                 self.local_odom_cb, 10)
         self.create_timer(1., self.tick)
 
     def heading_cb(self, msg):
@@ -121,32 +122,22 @@ class StartupReadiness(Node):
         except (ValueError, TypeError):
             self.heading = None
 
-    def health_cb(self, msg):
-        for status in msg.status:
-            if status.name == 'OpenVINS/health':
-                values = {entry.key: entry.value for entry in status.values}
-                # FoxyのDiagnosticStatus.level（byte）はPythonでは長さ1のbytesになる。
-                # int比較だけでは正常状態も常に拒否してしまうため両表現に対応する。
-                self.vo_health = (status.level in (0, b'\x00') and values.get('initialized') == 'true'
-                                  and values.get('state') == 'running', time.monotonic())
-
-    def odom_cb(self, name, msg):
-        # 初期化flagだけでなく現在の時刻に対応する出力があることも確認する。
+    def local_odom_cb(self, msg):
+        """自律走行に使うオドメトリの受信時刻とヘッダーの鮮度を確認する。"""
         age = self.get_clock().now().nanoseconds/1e9 - (
             msg.header.stamp.sec+msg.header.stamp.nanosec/1e9)
-        setattr(self, name, (-0.1 <= age <= self.p['odom_timeout_sec'], time.monotonic()))
+        self.local_odom = (-0.1 <= age <= self.p['odom_timeout_sec'], time.monotonic())
 
     def tick(self):
         now = time.monotonic()
         reasons = []
+        autonomy_reasons = []
         for name, label, timeout in (
                 ('heading', '方位・local/global初期化待ち', self.p['status_timeout_sec']),
-                ('vo_health', 'VO初期化待ち（静止後のjerkが必要）', self.p['status_timeout_sec']),
-                ('vo_odom', '新鮮なVO出力待ち', self.p['odom_timeout_sec']),
                 ('local_odom', '新鮮なlocal odometry待ち', self.p['odom_timeout_sec'])):
             item = getattr(self, name)
             if item is None or not item[0] or now-item[1] > timeout:
-                reasons.append(label)
+                autonomy_reasons.append(label)
         recording = False
         size = 0
         identity = None
@@ -184,10 +175,20 @@ class StartupReadiness(Node):
         if not self.progress.update(identity, size, recording, now):
             reasons.append('bagの継続書込み・安定化待ち')
         ready = not reasons
+        autonomy_missing = self.autonomy_topics.update(identity, counts, now)
+        if autonomy_missing:
+            autonomy_reasons.append('自己位置出力の記録待ち: '+', '.join(autonomy_missing))
+        autonomy_recording = recording and not autonomy_missing and not autonomy_reasons
+        autonomy_stable = self.autonomy_progress.update(identity, size, autonomy_recording, now)
+        autonomy_ready = ready and autonomy_stable
+        if not autonomy_stable:
+            autonomy_reasons.append('自律走行に必要な記録の安定化待ち')
         self.ready_pub.publish(Bool(data=ready))
-        reason = '操縦準備完了（新しい中立指令待ち）' if ready else ' / '.join(reasons)
+        self.autonomy_pub.publish(Bool(data=autonomy_ready))
+        reason = '手動操縦準備完了' if ready else ' / '.join(reasons)
         self.status_pub.publish(String(data=json.dumps(
             {'ready': ready, 'reason': reason, 'bag_size_bytes': size,
+             'autonomy_ready': autonomy_ready, 'autonomy_wait_reasons': autonomy_reasons,
              'manual_without_gnss': self.manual_fallback,
              'gnss_synchronized': self.boot_clock.get('source') == 'UBX-NAV-PVT'}, ensure_ascii=False)))
         if reason != self.last_reason:

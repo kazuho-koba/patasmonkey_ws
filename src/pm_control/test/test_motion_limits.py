@@ -38,7 +38,8 @@ def make_control(alpha=1.0, yaw_cap=1.0):
     names = {'map_joy_twist_to_vehicle_twist', 'clamp', 'reset_motion_limits',
              'apply_motion_limits', 'motor_control', 'joy_state_callback', 'joy_speed_limit',
              'command_selector', 'cmd_vel_callback_joy', 'cmd_vel_callback', 'set_autonomy_enabled',
-             'publish_selected_cmd_vel', 'startup_ready_callback'}
+             'publish_selected_cmd_vel', 'startup_ready_callback',
+             'startup_autonomy_allowed', 'startup_autonomy_ready_callback'}
     body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
     tree = ast.Module(body=[ast.ClassDef(name='Control', bases=[], keywords=[],
                                        body=body, decorator_list=[])], type_ignores=[])
@@ -55,6 +56,7 @@ def make_control(alpha=1.0, yaw_cap=1.0):
     a._joy_turbo_active = False
     a._joy_state_received_at = None
     a._autonomy_enabled = True
+    a._startup_autonomy_ready_at = None
     a._joy_received_monotonic = None
     a.max_yaw_rate, a.max_yaw_accel = yaw_cap, alpha
     a.wheel_radius, a.tread_width, a.gear_ratio = 0.1016, 0.36, 10.0
@@ -72,6 +74,19 @@ def make_control(alpha=1.0, yaw_cap=1.0):
     a.odrive_connected = True
     a.reset_motion_limits()
     return a
+
+
+def test_manual_ready_does_not_allow_autonomy_without_localization():
+    """手動準備が成立しても、自己位置の準備通知なしでは自律を許可しない。"""
+    a = make_control()
+    a.require_startup_ready = True
+    a._startup_ready = True
+    request = SimpleNamespace(data=True)
+    assert not a.set_autonomy_enabled(request, SimpleNamespace()).success
+    a.startup_autonomy_ready_callback(SimpleNamespace(data=True))
+    assert a.set_autonomy_enabled(request, SimpleNamespace()).success
+    a.now_ns = 3_100_000_000
+    assert not a.set_autonomy_enabled(request, SimpleNamespace()).success
 
 
 def test_joy_latches_autonomy_off_until_explicit_enable():
