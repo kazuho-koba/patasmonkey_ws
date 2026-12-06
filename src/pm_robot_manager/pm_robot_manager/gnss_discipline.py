@@ -11,12 +11,12 @@ import socket
 import struct
 import time
 
-from pm_robot_manager.gnss_clock import ConsecutiveTime, PROOF_PATH
+from pm_robot_manager.gnss_clock import ConsecutiveTime, PROOF_PATH, utc_flags_valid
 
 
 def nav_utc(msg, max_accuracy_sec):
     """UTCの確定flag・精度・範囲を確認し、符号付きnanoを加えたUnix秒を返す。"""
-    if msg.valid & 7 != 7 or (msg.flags2 & 32 and msg.flags2 & 192 != 192):
+    if not utc_flags_valid(msg.valid, msg.flags2):
         raise ValueError('UTC未確定')
     if (not 2020 <= msg.year <= 2099 or msg.sec >= 60
             or abs(msg.nano) > 1000000000 or msg.t_acc > max_accuracy_sec*1e9):

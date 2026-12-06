@@ -29,6 +29,42 @@ Visualization Manager:
         Value: /perception_preview/selected_costmap
         Reliability Policy: Reliable
         Durability Policy: Volatile
+    - Class: rviz_default_plugins/Map
+      Name: Slope cost (color)
+      Enabled: false
+      Alpha: 0.8
+      Color Scheme: costmap
+      Topic:
+        Value: /depth_elevation_mapper/slope_costmap
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Map
+      Name: Roughness cost (color)
+      Enabled: false
+      Alpha: 0.8
+      Color Scheme: costmap
+      Topic:
+        Value: /depth_elevation_mapper/roughness_costmap
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Map
+      Name: Step cost (color)
+      Enabled: false
+      Alpha: 0.8
+      Color Scheme: costmap
+      Topic:
+        Value: /depth_elevation_mapper/step_costmap
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Map
+      Name: Obstacle cost (color)
+      Enabled: false
+      Alpha: 0.8
+      Color Scheme: costmap
+      Topic:
+        Value: /depth_elevation_mapper/obstacle_costmap
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
     - Class: rviz_default_plugins/RobotModel
       Name: Robot (actual URDF scale)
       Enabled: true

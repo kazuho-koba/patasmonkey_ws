@@ -35,7 +35,7 @@ def setup(context):
     if '/oak/depth/camera_info' not in available and not old:
         raise RuntimeError('depth CameraInfoがありません。校正の一致を確認した旧OAK bagはold_bag:=trueを指定してください')
     sim={'use_sim_time':True}
-    overrides=dict(sim)
+    overrides=dict(sim,publish_component_costmaps=True)
     if old:
         # 7月OAK bagと実機EEPROMの照合済み値を既存設定から再利用する。
         # 別個体へ自動的に適合する校正ではない。old_bagは明示指定だけで有効化する。

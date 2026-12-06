@@ -33,7 +33,7 @@ def generate_launch_description():
             use_vehicle_interface='false',use_execution_manager='false',use_mission_receiver='false',
             # OpenVINSだけは下の専用Nodeで停止初期化を明示。adapter・gateはCoreを再利用。
             use_openvins='false',record_bag='false',localization_mode='separated_offroad',
-            mapper_executable='planner_mapper_node',
+            mapper_executable='planner_mapper_node',mapper_publish_component_costmaps='true',
             mapper_config_file=LaunchConfiguration('params_file')).items())
     return LaunchDescription([
         DeclareLaunchArgument('drive',default_value='false',description='trueだけJoy手動操縦を有効化。plannerは常に表示専用'),

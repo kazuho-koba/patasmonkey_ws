@@ -12,7 +12,7 @@ class IndependentObstacles:
     def __init__(self, resolution=.1, size=8., height=.08, window=3,
                  min_points=3,
                  count_ratio=.75, ground_tolerance=.03,
-                 retention_mode='odom_aligned', forward_offset_m=0.):
+                 retention_mode='odom_aligned', forward_offset_m=0., keep_component_costs=False):
         if not np.isfinite([resolution,size,height,window,min_points,count_ratio,ground_tolerance]).all():
             raise ValueError('parameterは有限値が必要')
         if not 0<count_ratio<=1 or ground_tolerance<=0:raise ValueError('解除品質条件が不正')
@@ -26,6 +26,7 @@ class IndependentObstacles:
         self.size=self.width*resolution
         self.retention_mode=retention_mode;self.forward_offset_m=forward_offset_m
         self.retention_corners=None
+        self.keep_component_costs=keep_component_costs
         self.limit=height;self.window=window;self.min_points=min_points
         self.witness_spacing=.03
         self.count_ratio=count_ratio;self.ground_tolerance=ground_tolerance
@@ -117,6 +118,12 @@ class IndependentObstacles:
                 confirmed=False,hits=0,witnesses=[],overflow=False,lows=deque(maxlen=self.window)))
             cues=np.array([f[n][yy,xx] for n in ('slope_deg','roughness','step_height')])
             known=np.isfinite(cues);scores=cues/np.array([slope,rough,step])
+            if self.keep_component_costs:
+                # 統合値と同じ閾値で正規化し、指標ごとに最後の有効値を保持する。
+                # 地形を評価できない画像で既存値を消さず、未評価セルは-1のままにする。
+                components=state.setdefault('components',[-1,-1,-1])
+                for i in np.flatnonzero(known):
+                    components[i]=int(np.rint(np.clip(scores[i],0,1)*100))
             if np.any(scores[known]>=1):state['terrain']=100
             elif known.all():state['terrain']=int(np.rint(np.clip(scores.max(),0,1)*100))
             if danger[slot]:
@@ -161,3 +168,16 @@ class IndependentObstacles:
         for key,state in self.cells.items():
             x,y=np.asarray(key)-origin;obstacle[y,x]=state['obstacle'];terrain[y,x]=state['terrain']
         return obstacle,terrain
+
+    def component_costs(self, indices):
+        """指定した指標を現行マップの寸法と原点で配信用配列にする。"""
+        layers={i:np.full((self.height,self.width),-1,dtype=np.int8) for i in indices}
+        if not layers:
+            return layers
+        ox,oy=np.rint(self.origin/self.res).astype(int)
+        for (x,y),state in self.cells.items():
+            components=state.get('components')
+            if components is not None:
+                for i,layer in layers.items():
+                    layer[y-oy,x-ox]=components[i]
+        return layers

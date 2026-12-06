@@ -99,6 +99,7 @@ ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中�
 - GNSS bootstrapは`pm_config/config/ublox_f9p.yaml`のdeviceとuart1.baudrateを読む。
   Coreより前にUARTを一時所有し、UBX NAV-PVTの日時有効flag・UTC確定・精度100 ms以内を
   確認する。異なる3 epochが単調時計と整合して進んだ後、OSへUTCを設定してポートを閉じる。
+  日付の有効フラグは必須だが、独立した日付確認フラグは必須にしない。
   RTK FIXは日時判定の条件ではない。待機方針は`config/gnss_startup.yaml`で指定する。
   既定は`gnss_timeout_sec: 15.0`、`allow_without_gnss: true`。
   GNSS必須なら後者をfalseにする。待機秒数0は無期限となる。
@@ -106,11 +107,15 @@ ODriveの接続・エンコーダ取得は先に行うが、初期化待ち中�
   秒数に9時間を加算しない。PPS同期ではなく、UART転送等の遅延が残る。
 - 未設定RTCによる上書きと、起動後のNTPによる時刻stepを避けるため、登録時に
   NVIDIAのboot RTC復元を無効化し、systemd-timesyncdを停止・disableする。
-  GNSS未取得なら、保持されているsystem時計または保存timestamp等から近似時刻を選び、
+  Core起動前にGNSSとNTPの取得を並行して開始する。GNSSが確認できればその時点で採用し、
+  確認できなければ15秒の期限で、取得済みのNTP時刻を使う。NTPの応答を追加で待つことはない。
+  2台以上の異なるサーバーから得た時刻の差が1秒以内なら`source=NTP`として時計を合わせる。
+  UDP/123とDNSが必要で、応答の一致は認証の代わりにはならない。
+  NTPも使えなければ、システム時計または保存ファイルの更新時刻から近似時刻を選び、
   `source=unsynchronized_estimate`、`gnss_synchronized=false`を明記してCoreへ進む。
   電源OFF期間は分からないため、絶対日時の正しさは保証しない。UTCに9時間は加えず、
   JST表示だけを維持する。依存package/設定不備や時計変更権限の失敗は正常扱いしない。
-- bagのExecStartPreは同じbootのGNSS設定証拠と時刻整合を確認するとNTP待ちを省略する。
+- bagのExecStartPreは同じbootのGNSSまたはNTPによる設定記録と時刻の整合を確認すると、追加の同期待ちを省略する。
   明示的な未同期起動でも警告して記録へ進むが、GNSS同期成功とは表示しない。
 - GNSS位置が使えないbootではCoreの既存`use_gnss=false`経路を選ぶ。磁気方位とlocal EKFの
   初期化を待ち、VO整列もそのREADY後に行う。GNSS位置を使う実行管理/経路計画は起動せず、
@@ -296,9 +301,17 @@ helperは登録時にroot所有の/usr/local/libexecへコピーし、起動後�
 進む速さを緩やかに調整する。これは16秒ごとに時計を直接設定する動作ではない。
 約1分の窓に変える場合は`poll 6`（64秒）、`filter 32`を候補とする。
 変更後は登録scriptを再実行し、次回Core起動から反映する。
-最大slew速度は100 ppm（0.1 ms/s）。1秒の差を100秒で解消できる設定ではなく、
-0.1秒の差でも最大速度で約1000秒必要なため、起動時の直接補正を残している。
+最大slew速度は200 ppm（0.2 ms/s）。0.1秒の差を詰めるには、上限の速度で
+補正し続けても約500秒（8分20秒）かかるため、起動時の直接補正を併用する。
 OS/ROSはUTCを使い、表示だけ既存のAsia/Tokyoで日本標準時になる。
+
+OAKは、起動時に求めた単調時計とROS時計の差を使い続けます。Linuxのslewでは
+両時計の進む速さが補正されるため、chronyの収束を待たずにOAKと収録を開始できます。
+収録中にOS時刻を直接設定すると両時計の差が変わるため、OAKと他センサのタイム
+スタンプの対応が崩れます。起動時の直接設定はCore起動前に行います。
+mission bagでは `/pm/startup/clock`、`/pm/clock/discipline`、
+`/oak/diagnostics/device_info` を照合してください。これらは起動時の時刻取得、
+稼働中のGNSS入力、OAKの換算オフセットのずれをそれぞれ示します。
 
 ### 有効性・保留条件と限界
 

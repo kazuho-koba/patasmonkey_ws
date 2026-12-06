@@ -1,4 +1,9 @@
-# 有効なUTCの取得を待つ最大秒。0は無期限（GNSS必須運用用）。
+# GNSSとNTPに共通の待機上限[s]。0はGNSSのみ無期限で待つ。
 gnss_timeout_sec: 15.0
-# 未取得時は未同期を明記し、GNSSに依存しない手動操縦・記録へ進む。
+# GNSS未取得時はネットワーク時刻を試し、取れなければ推定時刻で手動運用へ進む。
 allow_without_gnss: true
+# GNSS待機と同時にDNSとUDP/123を使う。空リストにするとNTPを使わない。
+ntp_servers:
+  - time.cloudflare.com
+  - time.google.com
+  - ntp.ubuntu.com

@@ -211,6 +211,30 @@ ros2 launch pm_bringup perception_lab.launch.py drive:=false mode:=full_terrain
 GUIでは「表示・予測に使うcost」を選び、「cost切替・予測設定だけ適用（mapは保持）」を
 押します。RVizの選択コストマップと表示用MPPIの入力が切り替わります。
 
+## 指標ごとのコストをカラー表示する
+
+RVizのDisplaysで、次のレイヤーを実行中に切り替えられます。同じ位置に重なるため、
+見比べるときは表示するマップを一つずつ選びます。表示の切替では認識マップを消去せず、
+表示用MPPIが使うコストも変更しません。
+
+| RVizの表示名 | 値の意味 |
+|---|---|
+| Selected hazard | 設定GUIで選んだ障害物のみ、または４指標の統合コスト |
+| Slope cost (color) | 傾斜。既定の20°を100とする |
+| Roughness cost (color) | 局所平面からの残差RMS。既定の3cmを100とする |
+| Step cost (color) | 局所平面からの残差の幅。既定の7cmを100とする |
+| Obstacle cost (color) | 障害物なしが0、障害物ありが100 |
+
+slope、roughness、stepは各指標の値を閾値で割って100倍し、0〜100へ制限した整数です。
+-1は未評価です。各レイヤーは指標ごとに最後の有効値を保持するため、セル内の各値の
+観測時刻が異なる場合があります。統合コストの計算規則は従来どおりで、表示された個別レイヤーを
+合成し直してはいません。統合マップもカラーで見たい場合は、その表示の Color Scheme を costmap に変更できます。
+
+オンラインの単独起動とbag再生では個別コスト配信を有効にします。新しいレイヤーの配信は
+購読中に限られます。bagを一時停止中に表示を追加した場合は、再生を再開すると次の更新を受信します。
+開発PCで `start_stack:=false` を使ってJetsonの認識結果を表示する場合は、Jetson側の
+`pm_core.launch.py` の起動引数に `mapper_publish_component_costmaps:=true` を指定します。
+
 ## 起動GUIから入力を選ぶ
 
 `pm_gui`をビルドしてワークスペースをsourceした後、次を実行します。

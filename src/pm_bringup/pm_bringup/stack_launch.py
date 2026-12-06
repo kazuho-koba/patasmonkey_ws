@@ -529,6 +529,9 @@ def create_launch_description(legacy_recording=False, drive_default=True):
             {
                 # YAMLと同じwildcard scopeで試験overrideを後から渡し、Foxyで既定値を
                 # queue深度・診断parameterが上書きできるようにする。
+                "publish_component_costmaps": ParameterValue(
+                    LaunchConfiguration("mapper_publish_component_costmaps"), value_type=bool
+                ),
                 "diagnostic_callback_timing": ParameterValue(
                     mapper_callback_diagnostics, value_type=bool
                 ),
@@ -1040,6 +1043,10 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         DeclareLaunchArgument(
             "mapper_config_file", default_value=str(pm_config_share / "config" / "planner_perception.yaml"),
             description="UGV認識設定はpm_configへ集約。単独試験・旧方式比較時は別YAMLを明示する",
+        ),
+        DeclareLaunchArgument(
+            "mapper_publish_component_costmaps", default_value="false",
+            description="可視化用にslope・roughness・stepの個別コストを配信する",
         ),
         DeclareLaunchArgument(
             "mapper_callback_diagnostics",

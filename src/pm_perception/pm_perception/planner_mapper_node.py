@@ -28,17 +28,23 @@ class PlannerMapper(DepthElevationMapper):
                  (('confirmation_window',3),('clear_min_points',3),
                   ('clear_count_ratio',.75),('clear_ground_tolerance',.03),
                   ('map_retention_mode','odom_aligned'),('map_forward_offset_m',0.))}
+        self.publish_component_costmaps=self.declare_parameter('publish_component_costmaps',False).value
         grid=self.grid
         self.grid=PlannerGrid(grid.width*grid.resolution,grid.height*grid.resolution,grid.resolution)
         if grid.width!=grid.height:raise ValueError('新producerは正方形gridを使用してください')
         self.grid.model=IndependentObstacles(grid.resolution,grid.width*grid.resolution,
             self.hazard_obstacle_height_limit,options['confirmation_window'],options['clear_min_points'],
             options['clear_count_ratio'],options['clear_ground_tolerance'],
-            options['map_retention_mode'],options['map_forward_offset_m'])
+            options['map_retention_mode'],options['map_forward_offset_m'],
+            keep_component_costs=self.publish_component_costmaps)
         self.grid.limits=(self.hazard_slope_limit_deg,self.hazard_roughness_limit,self.hazard_step_limit)
         self.assessment=self.create_publisher(TerrainAssessment,'/depth_elevation_mapper/planner_costmap',1)
         self.obstacle_map=self.create_publisher(OccupancyGrid,'~/obstacle_costmap',1)
         self.terrain_map=self.create_publisher(OccupancyGrid,'~/terrain_costmap',1)
+        self.component_maps=[
+            self.create_publisher(OccupancyGrid,'~/'+name+'_costmap',1)
+            for name in ('slope','roughness','step')
+        ] if self.publish_component_costmaps else []
         self.boundary_map=self.create_publisher(Marker,'~/retention_boundary',1)
         self.last_published=-1
         # GUIの原子的変更だけを受け付ける。TF・QoSの変更は購読の再生成が必要なため
@@ -91,7 +97,8 @@ class PlannerMapper(DepthElevationMapper):
         grid.model=IndependentObstacles(grid.resolution,grid.width*grid.resolution,
             values['hazard_obstacle_height_limit'],values['confirmation_window'],
             values['clear_min_points'],values['clear_count_ratio'],values['clear_ground_tolerance'],
-            values['map_retention_mode'],values['map_forward_offset_m'])
+            values['map_retention_mode'],values['map_forward_offset_m'],
+            keep_component_costs=self.publish_component_costmaps)
         grid.limits=(values['hazard_slope_limit_deg'],values['hazard_roughness_limit'],values['hazard_step_limit'])
         return grid
 
@@ -138,6 +145,15 @@ class PlannerMapper(DepthElevationMapper):
         msg=TerrainAssessment();msg.schema_version=1;msg.header=maps[0].header;msg.info=maps[0].info
         msg.obstacle_cost=maps[0].data;msg.terrain_cost=maps[1].data
         self.assessment.publish(msg);self.last_published=model.last_stamp
+        # RVizで指標表示を有効にした場合だけ配列を生成する。統合costと同じstamp、
+        # 原点、寸法を使い、障害物は既存の独立配信をそのまま表示に使う。
+        subscribed=[i for i,pub in enumerate(self.component_maps) if pub.get_subscription_count()]
+        for i,layer in model.component_costs(subscribed).items():
+            component=OccupancyGrid()
+            component.header=msg.header
+            component.info=msg.info
+            component.data=layer.ravel().tolist()
+            self.component_maps[i].publish(component)
         # ４辺だけを低頻度描画。外接矩形のunknown部分と実際の保持範囲を区別する。
         boundary=Marker();boundary.header=msg.header;boundary.ns='retention_boundary';boundary.id=0
         boundary.type=Marker.LINE_STRIP;boundary.action=Marker.ADD;boundary.pose.orientation.w=1.

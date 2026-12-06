@@ -114,3 +114,19 @@ def test_body_extents_at_arbitrary_heading_and_negative_pose(yaw):
     m.update(points,[0,0,.4],center,1,yaw)
     assert all(tuple(key) in m.cells for key in keys[:4])
     assert all(tuple(key) not in m.cells for key in keys[4:])
+
+
+def test_component_costs_distinguish_valid_slope_from_unavailable_step():
+    """片側の平面で成立した指標だけを配信し、stepはunknownとする。"""
+    model = IndependentObstacles(size=2., keep_component_costs=True)
+    # 中心を含む後方側6セルを使い、x方向に約10度傾いた平面を作る。
+    points = np.array([[(x+.5)*.1, (y+.5)*.1, (x+.5)*.1*np.tan(np.deg2rad(10))]
+                       for x in (-1,0) for y in (-1,0,1)])
+    model.update(points,[0,0,.4],[0,0],1)
+    layers = model.component_costs([0,1,2])
+    ix,iy = -np.rint(model.origin/model.res).astype(int)
+    assert layers[0][iy,ix] == 50
+    assert layers[1][iy,ix] == 0
+    assert layers[2][iy,ix] == -1
+    assert all(values[0,0] == -1 for values in layers.values())
+    assert model.costs()[1][iy,ix] == -1

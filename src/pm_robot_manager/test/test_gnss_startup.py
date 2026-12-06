@@ -40,6 +40,31 @@ def test_bad_accuracy_rejected():
         utc_from_pvt(data)
 
 
+def test_basic_date_valid_without_independent_date_confirmation():
+    data = pvt()
+    # 実機で観測したvalid/flags2。独立の日付確認のみが未成立。
+    data[11], data[22] = 55, 171
+    assert utc_from_pvt(data) == utc_from_pvt(pvt())
+
+
+@pytest.mark.parametrize('year', [2026, 2037])
+def test_ntp_reply_and_origin_validation(year):
+    from pm_robot_manager.gnss_clock import ntp_reply
+    utc = datetime(year, 1, 1, tzinfo=timezone.utc).timestamp()
+    packet = bytearray(48)
+    packet[:2] = b'\x24\x02'
+    token = b'12345678'
+    packet[24:32] = token
+    seconds = (int(utc) + 2208988800) % 2**32
+    struct.pack_into('!IIII', packet, 32, seconds, 0, seconds, 0)
+    assert ntp_reply(packet, token, 0.2) == pytest.approx(utc + 0.1, abs=1e-6)
+    with pytest.raises(ValueError):
+        ntp_reply(packet, b'87654321', 0.2)
+    packet[0] |= 0xc0
+    with pytest.raises(ValueError):
+        ntp_reply(packet, token, 0.2)
+
+
 def test_framing_survives_noise_corruption_and_split():
     body = b'\x01\x07'+struct.pack('<H', 92)+pvt()
     packet = b'\xb5\x62'+body+checksum(body)
@@ -170,16 +195,23 @@ def test_fallback_epoch_does_not_guess_poweroff_duration(tmp_path):
     assert gnss_clock.fallback_epoch(now=epoch+10, saved_paths=[saved]) == epoch+10
 
 
-@pytest.mark.parametrize('allow,check_only,success', [(True, False, True), (False, False, False), (True, True, False)])
-def test_missing_receiver_timeout_policy(tmp_path, monkeypatch, allow, check_only, success):
+@pytest.mark.parametrize('allow,check_only,ntp_sample,expected', [
+    (True, False, None, 'unsynchronized_estimate'), (True, False, (1800000000., 3.), 'NTP'),
+    (True, False, (1800000000., 15.1), 'unsynchronized_estimate'),
+    (False, False, None, None), (True, True, None, None),
+])
+def test_missing_receiver_timeout_policy(tmp_path, monkeypatch, allow, check_only, ntp_sample, expected):
     """UART不在を模擬し、許可時だけ期限後に未同期の手動運用へ進む。"""
     import serial
     import yaml
     from types import SimpleNamespace
+    from io import StringIO
+    import json
     from pm_robot_manager import gnss_clock
     receiver, policy = tmp_path/'receiver.yaml', tmp_path/'policy.yaml'
     receiver.write_text(yaml.safe_dump({'ublox_gps_node': {'ros__parameters': {'device': '/no/gnss'}}}))
-    policy.write_text(yaml.safe_dump({'gnss_timeout_sec': 2., 'allow_without_gnss': allow}))
+    policy.write_text(yaml.safe_dump({'gnss_timeout_sec': 15., 'allow_without_gnss': allow,
+                                      'ntp_servers': ['ntp-a', 'ntp-b']}))
     argv = ['gnss_clock', '--config', str(receiver), '--startup-config', str(policy)]
     monkeypatch.setattr(sys, 'argv', argv+(['--check-only'] if check_only else []))
     monkeypatch.setattr(gnss_clock.subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(stdout='inactive'))
@@ -190,11 +222,55 @@ def test_missing_receiver_timeout_policy(tmp_path, monkeypatch, allow, check_onl
         raise serial.SerialException('not connected')
     monkeypatch.setattr(serial, 'Serial', missing)
     changed = []
-    monkeypatch.setattr(gnss_clock, 'apply_utc', lambda *args, **kwargs: changed.append(kwargs))
-    if success:
+    probes = []
+    cleaned = []
+    def probe(servers):
+        probes.append((servers, counter[0]))
+        return SimpleNamespace(poll=lambda: 0 if ntp_sample else None,
+                               stdout=StringIO(json.dumps(ntp_sample)),
+                               kill=lambda: cleaned.append('kill'),
+                               communicate=lambda: cleaned.append('reap'))
+    monkeypatch.setattr(gnss_clock, 'start_network_probe', probe)
+    monkeypatch.setattr(gnss_clock, 'apply_utc',
+                        lambda *args, **kwargs: changed.append((counter[0], kwargs)))
+    if expected:
         gnss_clock.main()
-        assert changed == [{'source': 'unsynchronized_estimate', 'position_available': False}]
+        assert changed == [(15.0, {'source': expected, 'position_available': False})]
+        assert probes == [(['ntp-a', 'ntp-b'], 0.0)]
+        assert cleaned == (['reap'] if ntp_sample else ['kill', 'reap'])
     else:
         with pytest.raises(SystemExit):
             gnss_clock.main()
         assert changed == []
+        assert probes == []
+
+
+def test_gnss_wins_before_deadline_with_network_ready(tmp_path, monkeypatch):
+    """NTP候補が先に揃っていても、GNSSが揃った時点で時計設定を終える。"""
+    from io import StringIO
+    from types import SimpleNamespace
+    from pm_robot_manager import gnss_clock
+
+    receiver, policy = tmp_path/'receiver.yaml', tmp_path/'policy.yaml'
+    receiver.write_text('ublox_gps_node: {ros__parameters: {device: /test/gnss}}')
+    policy.write_text('gnss_timeout_sec: 15\nallow_without_gnss: true\nntp_servers: [a, b]\n')
+    monkeypatch.setattr(sys, 'argv', ['gnss_clock', '--config', str(receiver),
+                                      '--startup-config', str(policy)])
+    monkeypatch.setattr(gnss_clock.subprocess, 'run',
+                        lambda *args, **kwargs: SimpleNamespace(stdout='inactive'))
+    counter = [0.]
+    changes = []
+    monkeypatch.setattr(gnss_clock.time, 'monotonic', lambda: counter[0])
+    monkeypatch.setattr(gnss_clock, 'start_network_probe', lambda _: SimpleNamespace(
+        stdout=StringIO('[1799999999.0, 1.0]'), poll=lambda: 0, communicate=lambda: None))
+
+    def gnss(device, baud, deadline):
+        assert deadline == 15.
+        counter[0] = 3.
+        return 1800000000., 3., True
+
+    monkeypatch.setattr(gnss_clock, 'wait_for_gnss', gnss)
+    monkeypatch.setattr(gnss_clock, 'apply_utc',
+                        lambda *args, **kwargs: changes.append((counter[0], args, kwargs)))
+    gnss_clock.main()
+    assert changes == [(3., (1800000000., 3.), {'position_available': True})]
