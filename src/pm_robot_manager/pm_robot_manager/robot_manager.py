@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -562,7 +563,7 @@ class RobotManager(Node):
                                        ', '.join(sorted(nodes))))
             time.sleep(0.25)
 
-    def _stop_vehicle(self):
+    def _stop_vehicle(self, verify_inactive=False):
         """走行サービスを停止し、systemdの終了結果とROSノードの消失を確認する。"""
         state = self._unit_state('vehicle')
         if state == 'unknown':
@@ -577,12 +578,24 @@ class RobotManager(Node):
         result = subprocess.run(
             ['systemctl', 'show', self.units['vehicle'], '--property=Result', '--value'],
             capture_output=True, text=True, timeout=5, check=False)
-        if (result.returncode != 0 or result.stdout.strip() != 'success'
+        if (result.returncode != 0
+                or (result.stdout.strip() != 'success' and not (state == 'inactive' and verify_inactive))
                 or self._unit_state('vehicle') != 'inactive'):
             raise RuntimeError('走行用サービスの正常停止・ODrive IDLEを確認できません。'
                                'pm-vehicle-control.serviceのjournalを確認してください')
         # unit停止だけでSTARTを再許可せず、ROS graphへの終了通知も待つ。
         self._wait_vehicle_nodes_gone(self.shutdown_timeout)
+        if state == 'inactive' and verify_inactive:
+            # 既に停止済みのunitではExecStopPostが走らないため、Core停止時に直接確認する。
+            try:
+                idle = subprocess.run(
+                    [sys.executable, '-m', 'pm_control.verify_odrive_idle'],
+                    capture_output=True, text=True, timeout=10.0, check=False)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise RuntimeError('ODrive両軸のIDLE確認を完了できません: '+str(error)) from error
+            if idle.returncode != 0:
+                raise RuntimeError('ODrive両軸のIDLEを確認できません: '+idle.stderr.strip())
+            self.get_logger().info(idle.stdout.strip())
         with self._lock:
             self._vehicle_stamp = None
             self._vehicle_detail = {}
@@ -1030,7 +1043,7 @@ class RobotManager(Node):
                 # GNSS待ちの開始予約は、bag保存待ちより先に取り消す。
                 self._cancel_core_start_jobs()
                 # bag保存で時間がかかっても先に走行を不許可にする。
-                self._stop_vehicle()
+                self._stop_vehicle(verify_inactive=True)
                 # recorderがcompletion.jsonまで書き終えたことを確認してからCoreを止める。
                 for profile in ('debug', 'mission'):
                     self._stop_bag_safely(profile)
