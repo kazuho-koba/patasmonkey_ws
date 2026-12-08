@@ -31,7 +31,10 @@ def _covariance(value):
     if not np.isfinite(p).all() or not np.allclose(p, p.T, atol=1e-8):
         raise ValueError('共分散は有限・対称であることが必要')
     p = (p + p.T) / 2
-    if np.linalg.eigvalsh(p).min() < -1e-8 * max(1., np.linalg.norm(p, 2)):
+    smallest = np.linalg.eigvalsh(p).min()
+    # 許容下限は必ず-1e-8以下。最小固有値だけで受理が確定する場合はSVDを省く。
+    # 下限を下回る場合は、従来と同じ2ノルムから許容幅を決める。
+    if smallest < -1e-8 and smallest < -1e-8 * max(1., np.linalg.norm(p, 2)):
         raise ValueError('共分散が半正定値ではない')
     return p
 

@@ -13,7 +13,8 @@ from nav_msgs.msg import Odometry
 from robot_localization.srv import SetDatum, SetPose, FromLL
 from sensor_msgs.msg import Imu, MagneticField, NavSatFix
 from std_msgs.msg import String
-from tf2_ros import Buffer, TransformListener
+from tf2_ros import Buffer
+from pm_localization.mount_tf_listener import listen_for_mount_tf
 
 
 def wrap_pi(x):
@@ -81,7 +82,7 @@ class HeadingInitializerNode(Node):
                         service_timeout_sec=5., gps_verify_timeout_sec=30.,
                         verify_yaw_tolerance_rad=.15,
                         odom_timeout_sec=1., offset_deg=0., declination_deg=0.,
-                        require_gnss=True, yaw_correction_radians=0.0,
+                        require_gnss=True, mount_tf_static_only=False, yaw_correction_radians=0.0,
                         input_imu_topic='/wit/imu',
                         output_imu_topic='/wit/imu/heading_calibrated',
                         wheel_odom_topic='/wheel/odometry', gnss_fix_topic='/fix/gated',
@@ -120,7 +121,7 @@ class HeadingInitializerNode(Node):
         self.datum = None
         self.ll_futures = []
         self.tf_buffer = Buffer()
-        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.tf_listener = listen_for_mount_tf(self, self.tf_buffer, self.p['mount_tf_static_only'])
         self.frame_checked_at = 0.
         self.checked_frame = ''
         self.status_pub = self.create_publisher(String, '/localization/initialization/status', 10)

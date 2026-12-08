@@ -53,7 +53,11 @@ class MotorStateObserver(Node):
             msg.left_vel_rps,msg.right_vel_rps=velocities
             # cmd欄は非駆動の0。input_velへの書込みを意味しない。
             msg.left_cmd_rps=0.;msg.right_cmd_rps=0.;msg.vbus_voltage=self.voltage
-            msg.ibus_a=float(self.device.ibus);self.publisher.publish(msg)
+            # Iqは軸ごとの実測値で、ODriveのq軸の符号を保持する。
+            msg.ibus_a = float(self.device.ibus)
+            msg.left_iq_measured_a = float(left.motor.current_control.Iq_measured)
+            msg.right_iq_measured_a = float(right.motor.current_control.Iq_measured)
+            self.publisher.publish(msg)
         except Exception as exc:
             self.device=None
             if now-self.last_warning>3.:

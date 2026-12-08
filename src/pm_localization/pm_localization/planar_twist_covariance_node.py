@@ -51,7 +51,9 @@ class PlanarTwistCovarianceNode(Node):
         except (ValueError, np.linalg.LinAlgError) as exc:
             self.get_logger().warn('2D共分散を棄却: '+str(exc))
             return
-        output = copy.deepcopy(message)
+        # 更新する共分散を持つtwistだけを分ける。姿勢・header・速度は読み取り専用で共有する。
+        output = copy.copy(message)
+        output.twist = copy.copy(source)
         output.twist.covariance = covariance.reshape(-1).tolist()
         self.publisher.publish(output)
 

@@ -87,6 +87,10 @@ class MotorController:
         """
         return self.odrive.ibus
 
+    def get_iq_measured(self):
+        """軸のトルク生成電流[A]をODriveのq軸の符号で読む。"""
+        return self.axis.motor.current_control.Iq_measured
+
     def set_velocity(self, velocity):
         """Set target velocity [rps]."""
         self.axis.controller.input_vel = velocity

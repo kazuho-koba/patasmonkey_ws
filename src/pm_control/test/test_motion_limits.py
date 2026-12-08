@@ -39,7 +39,8 @@ def make_control(alpha=1.0, yaw_cap=1.0):
              'apply_motion_limits', 'motor_control', 'joy_state_callback', 'joy_speed_limit',
              'command_selector', 'cmd_vel_callback_joy', 'cmd_vel_callback', 'set_autonomy_enabled',
              'publish_selected_cmd_vel', 'startup_ready_callback',
-             'startup_autonomy_allowed', 'startup_autonomy_ready_callback'}
+             'startup_autonomy_allowed', 'startup_autonomy_ready_callback',
+             'ascii_control_cycle'}
     body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
     tree = ast.Module(body=[ast.ClassDef(name='Control', bases=[], keywords=[],
                                        body=body, decorator_list=[])], type_ignores=[])
@@ -72,6 +73,7 @@ def make_control(alpha=1.0, yaw_cap=1.0):
     a.selected_cmd_vel_pub = SimpleNamespace(publish=lambda msg: setattr(a, 'selected', msg))
     a._selected_cmd_vel = Twist()
     a.odrive_connected = True
+    a._ascii_feedback = None
     a.reset_motion_limits()
     return a
 
@@ -123,9 +125,9 @@ def test_selected_record_matches_limited_output_and_timeout_zero():
     assert a.selected.linear.x == 0.0 and a.selected.angular.z == 0.0
 
 
-@pytest.mark.parametrize('dt,steps', [(0.04, 25), (0.1, 10)])
+@pytest.mark.parametrize('dt,steps', [(0.01, 100), (0.04, 25), (0.1, 10)])
 def test_command_rates_preserve_acceleration_bound_and_stop(dt, steps):
-    """25/10 Hzで1秒間の加速と入力途絶時のゼロ出力を確認する。"""
+    """100/25/10 Hzで1秒間の加速と入力途絶時のゼロ出力を確認する。"""
     a = make_control()
     for _ in range(steps):
         v, w = drive(a, 1.0, 0.0, dt=dt)
@@ -134,6 +136,40 @@ def test_command_rates_preserve_acceleration_bound_and_stop(dt, steps):
     a.motor_control(None)
     a.publish_selected_cmd_vel()
     assert a.selected.linear.x == 0.0 and a.selected.angular.z == 0.0
+
+
+def test_ascii_velocity_and_unsynchronized_stop():
+    """左右の符号を保持し、再同期中の非ゼロ送信を抑止する。"""
+    a = make_control()
+    writes = []
+    a._ascii_feedback = SimpleNamespace(
+        valid=True, write_velocity=lambda left, right: writes.append((left, right)))
+    drive(a, 1.0, 0.0)
+    assert len(writes) == 1
+    assert writes[0][0] > 0 and writes[0][1] == -writes[0][0]
+    a._ascii_feedback.valid = False
+    drive(a, 1.0, 0.0)
+    assert len(writes) == 1
+    a.motor_control(None)
+    assert a.left_sent == a.right_sent == 0.0
+
+
+@pytest.mark.parametrize('done_ms,late_ms,deadline_ms', [
+    (15, 0, 20), (25, 0, 25), (10, 3, 22.5),
+])
+def test_ascii_resume_only_when_fixed_slot_is_missed(done_ms, late_ms, deadline_ms):
+    """50 Hzの枠、超過後の即時再開、追いつき上限を確認する。"""
+    a = make_control()
+    a._ascii_schedule = 'resume_on_overrun'
+    a._ascii_period_ns = 20_000_000
+    a._ascii_grid_ns = 0
+    a._timer = SimpleNamespace(timer_period_ns=0, reset=lambda: None)
+    a.command_selector = lambda: None
+    a.publish_motor_state = lambda: setattr(a, 'now_ns', round(done_ms * 1e6))
+    a.now_ns = round(late_ms * 1e6)
+    a.ascii_control_cycle.__func__.__globals__['time'].monotonic_ns = lambda: a.now_ns
+    a.ascii_control_cycle()
+    assert a._timer.timer_period_ns == max(1, round((deadline_ms - done_ms) * 1e6))
 
 
 @pytest.mark.parametrize('rate', [10.0, 25.0])

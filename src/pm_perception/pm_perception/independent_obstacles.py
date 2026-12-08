@@ -28,10 +28,9 @@ class IndependentObstacles:
         self.retention_corners=None
         self.keep_component_costs=keep_component_costs
         self.limit=height;self.window=window;self.min_points=min_points
-        self.witness_spacing=.03
         self.count_ratio=count_ratio;self.ground_tolerance=ground_tolerance
         self.cells={};self.origin=np.zeros(2);self.last_stamp=-1
-        self.counters=dict(hits=0,cleared=0,overflow=0)
+        self.counters=dict(hits=0,cleared=0)
 
     def _clear_support_valid(self, features, row, col):
         """解除用の高さの基準として、局所平面の係数が有限であることを確認する。
@@ -115,7 +114,7 @@ class IndependentObstacles:
         for slot in np.flatnonzero(count):
             yy,xx=divmod(int(slot),self.width);key=(int(origin[0]+xx),int(origin[1]+yy))
             state=self.cells.setdefault(key,dict(obstacle=-1,terrain=-1,active=False,
-                confirmed=False,hits=0,witnesses=[],overflow=False,lows=deque(maxlen=self.window)))
+                confirmed=False,hits=0,lows=deque(maxlen=self.window)))
             cues=np.array([f[n][yy,xx] for n in ('slope_deg','roughness','step_height')])
             known=np.isfinite(cues);scores=cues/np.array([slope,rough,step])
             if self.keep_component_costs:
@@ -132,14 +131,7 @@ class IndependentObstacles:
                 # 同セルでの支持回数は診断値。旧試験の群track確認とは区別する。
                 state['confirmed']=state['hits']>=self.window
                 state['ground']=float(low[slot]);state['points']=int(count[slot])
-                candidates=q[(slots==slot)&((residual>=self.limit)|
-                    (q[:,2]-low[slot]>=self.limit))]
-                # 観測した危険範囲を小voxel代表点で保持。上限超過を診断する。解除は窓の観測有効性に従う。
-                for point in candidates:
-                    if all(np.linalg.norm(point-old)>self.witness_spacing for old in state['witnesses']):
-                        if len(state['witnesses'])>=8:
-                            state['overflow']=True;self.counters['overflow']+=1;break
-                        state['witnesses'].append(point.copy())
+                # 解除判定は観測窓の地面高さと点数を使う。危険セルの代表点は保持しない。
             elif not state['active'] and known.all() and count[slot]>=self.min_points:
                 state['obstacle']=0
         # 各受理画像につき一つの窓要素。欠測を0mには変換しない。
@@ -157,7 +149,7 @@ class IndependentObstacles:
             valid=[v for v in state['lows'] if v is not None]
             if not valid or np.mean(valid)<self.limit*.995:
                 state.update(active=False,obstacle=0 if good else -1,
-                             confirmed=False,hits=0,witnesses=[])
+                             confirmed=False,hits=0)
                 self.counters['cleared']+=1
         return len(np.flatnonzero(count))
 

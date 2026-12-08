@@ -23,6 +23,7 @@ class VioTwistGateNode(Node):
         super().__init__("vio_twist_gate_node")
         self.declare_parameter("input_topic", "/vio/odometry")
         self.declare_parameter("output_topic", "/vio/odometry/twist_gated")
+        self.declare_parameter("publish_planar_twist", False)
         self.declare_parameter("diagnostics_topic", "/vio/twist_gate/diagnostics")
         self.declare_parameter("max_linear_speed_mps", 2.5)
         self.declare_parameter("max_vertical_speed_mps", 1.0)
@@ -50,6 +51,12 @@ class VioTwistGateNode(Node):
         self.healthy_start_stamp_sec = None
         self.forwarding = False
         self.publisher = self.create_publisher(Odometry, self.output_topic, 10)
+        self.planar_publisher = None
+        if self.get_parameter("publish_planar_twist").value:
+            from pm_localization.planar_twist_output import publish_projected
+            self.publish_projected = publish_projected
+            self.planar_publisher = self.create_publisher(
+                Odometry, '/vio/odometry/twist_planar', 50)
         self.diagnostics_publisher = self.create_publisher(
             DiagnosticArray, self.diagnostics_topic, 10
         )
@@ -142,6 +149,9 @@ class VioTwistGateNode(Node):
         # reset後に時間ベースの隔離期間を作る。
         if self.forwarding:
             self.publisher.publish(message)
+            # 同じ採用サンプルを平面EKFにも渡し、独立ノードへの送受信を省く。
+            if self.planar_publisher is not None:
+                self.publish_projected(self, self.planar_publisher, message)
 
 
 def main(args=None) -> None:

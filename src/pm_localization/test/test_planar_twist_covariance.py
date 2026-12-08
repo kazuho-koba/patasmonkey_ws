@@ -38,3 +38,53 @@ def test_projected_wheel_large_unknown_variance_also_needs_marginalization():
     result=planar_twist_covariance(projected)
     for i in (2,3,4):result[i,i]=1e-6
     assert np.linalg.eigvalsh(result).min()>=0
+
+
+def test_integrated_gate_preserves_original_and_planar_outputs():
+    """採用後だけ平面用を追加配信し、不正な共分散では元の出力を維持する。"""
+    from nav_msgs.msg import Odometry
+    import rclpy
+    from rclpy.parameter import Parameter
+    from pm_localization.vio_twist_gate_node import VioTwistGateNode
+
+    class Receiver:
+        def __init__(self):
+            self.messages = []
+
+        def publish(self, message):
+            self.messages.append(message)
+
+    rclpy.init(args=['--ros-args', '-p', 'publish_planar_twist:=true'])
+    node = VioTwistGateNode()
+    try:
+        assert node.get_parameter('publish_planar_twist').type_ == Parameter.Type.BOOL
+        assert node.planar_publisher is not None
+        raw = Receiver()
+        planar = Receiver()
+        node.publisher = raw
+        node.planar_publisher = planar
+        msg = Odometry()
+        covariance = np.eye(6)
+        covariance[0, 2] = covariance[2, 0] = .125
+        msg.twist.covariance = covariance.ravel().tolist()
+        msg.twist.twist.linear.x = .25
+        node.callback(msg)
+        assert not raw.messages and not planar.messages
+
+        node.forwarding = True
+        node.callback(msg)
+        assert raw.messages == [msg]
+        result = planar.messages[0]
+        assert result.twist.twist == msg.twist.twist
+        assert result.header == msg.header
+        np.testing.assert_array_equal(result.twist.covariance,
+                                      planar_twist_covariance(covariance).ravel())
+        np.testing.assert_array_equal(msg.twist.covariance, covariance.ravel())
+
+        msg.twist.covariance[0] = -1.
+        node.callback(msg)
+        assert len(raw.messages) == 2
+        assert len(planar.messages) == 1
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()

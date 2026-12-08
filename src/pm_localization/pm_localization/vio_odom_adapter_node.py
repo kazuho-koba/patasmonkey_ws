@@ -10,8 +10,9 @@ from rclpy.node import Node
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import Odometry
 from std_msgs.msg import String
-from tf2_ros import Buffer, TransformListener, TransformException
+from tf2_ros import Buffer, TransformException
 
+from pm_localization.mount_tf_listener import listen_for_mount_tf
 from pm_localization.vio_rigid_transform import transform_pose, transform_twist, yaw_alignment
 # 過去bagの監査と既存の評価CLIのimport先を維持する。実行時の変換には
 # 以下の旧式のpose/twist補正を呼ばない。旧nodeの起動も別entry pointに限定する。
@@ -40,7 +41,7 @@ class VioOdomAdapterNode(Node):
             'input_frame_id': 'global', 'input_child_frame_id': 'imu',
             'output_frame_id': 'odom', 'output_child_frame_id': 'base_link',
             'base_frame_id': 'base_link', 'oak_imu_frame_id': 'openvins_imu_link',
-            'publish_tf': False, 'align_initial_to_tf': True, 'zero_initial_pose': True,
+            'publish_tf': False, 'mount_tf_static_only': False, 'align_initial_to_tf': True, 'zero_initial_pose': True,
             'initial_reference_topic': '/odometry/local', 'reference_time_tolerance_sec': .1,
             'require_heading_ready': False,
             'initialization_status_topic': '/localization/initialization/status',
@@ -90,7 +91,7 @@ class VioOdomAdapterNode(Node):
         self.state = 'waiting'
         self.alignment_stamp = None
         self.tf_buffer = Buffer()
-        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.tf_listener = listen_for_mount_tf(self, self.tf_buffer, self.p['mount_tf_static_only'])
         self.pub = self.create_publisher(Odometry, self.p['output_topic'], 10)
         self.diagnostics = self.create_publisher(DiagnosticArray, self.p['diagnostics_topic'], 10)
         self.create_subscription(Odometry, self.p['input_topic'], self.odom_callback, 50)

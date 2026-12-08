@@ -25,9 +25,15 @@ vehicle_interface_node:
 
     # state
     motor_state_topic: "/motor_state"
-    # 速度指令の選択・ODrive送信周期。10〜25 Hz、変更後はnode再起動。
-    # モータ位置・速度・電流の取得周期（既定30 Hz）には影響しない。
+    # Fibre使用時の速度指令送信周期 [Hz]。10〜25 Hz。
     motor_command_rate_hz: 10.0
+    # ascii: USB CDCで左右指令を一括送信し、同じ周期でフィードバックを取得する。
+    # fibre: 従来の個別送信と30 Hz計測。どちらの方式でも停止処理はFibreを使用する。
+    motor_feedback_transport: "ascii"
+    # ASCII使用時の指令送信とフィードバック取得の周期 [Hz]。10〜100 Hz。変更後はノードを再起動する。
+    motor_ascii_rate_hz: 50.0
+    # resume_on_overrun: 固定周期を維持し、枠を逃したら処理完了後に再開する。fixed: 固定タイマー。
+    motor_ascii_schedule: "resume_on_overrun"
 
 
     #################################################

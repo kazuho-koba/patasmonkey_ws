@@ -1,5 +1,6 @@
 import rclpy
 from rclpy.node import Node
+from rclpy.clock import Clock, ClockType
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import Joy
 from rclpy.qos import qos_profile_sensor_data
@@ -10,6 +11,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 from pm_msgs.msg import MotorState
 from rclpy.time import Time
 from .odrive_controller import MotorController
+from .ascii_feedback import AsciiFeedback
 from .motor_polling import FeedbackCache, PollingTiming
 import math
 import sys
@@ -32,7 +34,7 @@ class VehicleInterfaceNode(Node):
         self.declare_parameter("joy_normal_max_linear_speed", 1.0)
         self.declare_parameter("joy_turbo_max_linear_speed", 2.0)
         self.declare_parameter("autonomous_max_linear_speed", 1.0)
-        # 指令送信とフィードバック取得は別周期。起動後の値変更は反映されないため拒否する。
+        # Fibreの指令送信とフィードバック取得は別周期で動作する。
         self.declare_parameter('motor_command_rate_hz', 10.0, ParameterDescriptor(read_only=True))
         self.motor_command_rate_hz = float(self.get_parameter('motor_command_rate_hz').value)
         # 0.1秒の加速度dt上限と0.3秒の指令期限を保てる範囲に限定する。
@@ -224,6 +226,24 @@ class VehicleInterfaceNode(Node):
         # 位置は常に30Hzで実測。速度・電流だけ低頻度化でき、既定30Hzは従来動作。
         self.declare_parameter('motor_feedback_hz', 30.0)
         self.declare_parameter('motor_polling_timing_csv', '')
+        self.declare_parameter('motor_feedback_transport', 'fibre',
+                               ParameterDescriptor(read_only=True))
+        self.declare_parameter('motor_ascii_rate_hz', 100.0,
+                               ParameterDescriptor(read_only=True))
+        self.declare_parameter('motor_ascii_schedule', 'fixed',
+                               ParameterDescriptor(read_only=True))
+        self._feedback_transport = self.get_parameter('motor_feedback_transport').value
+        if self._feedback_transport not in ('fibre', 'ascii'):
+            raise ValueError('motor_feedback_transportはfibreまたはasciiを指定してください')
+        self._ascii_rate_hz = float(self.get_parameter('motor_ascii_rate_hz').value)
+        if not math.isfinite(self._ascii_rate_hz) or not 10.0 <= self._ascii_rate_hz <= 100.0:
+            raise ValueError('motor_ascii_rate_hzは10〜100 Hzの有限値が必要です')
+        self._ascii_schedule = self.get_parameter('motor_ascii_schedule').value
+        if self._ascii_schedule not in ('fixed', 'resume_on_overrun'):
+            raise ValueError('motor_ascii_scheduleはfixedまたはresume_on_overrunを指定してください')
+        self._ascii_feedback = None
+        self._ascii_fault = False
+        self._ascii_missed_cycles = 0
         self._feedback_cache = FeedbackCache(float(self.get_parameter('motor_feedback_hz').value))
         timing_path = str(self.get_parameter('motor_polling_timing_csv').value)
         self._polling_timing = PollingTiming(timing_path) if timing_path else None
@@ -284,14 +304,21 @@ class VehicleInterfaceNode(Node):
         # self.accumerated_ver_err_left = 0.0
         # self.accumerated_ver_err_right = 0.0
 
-        # タイマーを定義
-        # - 速度指令のODrive反映: motor_command_rate_hz（既定10 Hz）
-        # - MotorStateのpublish: 30 Hz
-        self._timer = self.create_timer(1.0 / self.motor_command_rate_hz, self.command_selector)
-        self._motor_state_timer = self.create_timer(1.0 / 30.0, self.publish_motor_state)
+        # ASCIIは単一コールバックで指令送信からフィードバックの検証までを行う。
+        # Fibreを選ぶ場合は既存の個別周期で処理する。
+        if self._feedback_transport == 'ascii':
+            self._ascii_period_ns = round(1e9 / self._ascii_rate_hz)
+            self._timer = self.create_timer(
+                self._ascii_period_ns / 1e9, self.ascii_control_cycle,
+                clock=Clock(clock_type=ClockType.STEADY_TIME))
+            self._ascii_grid_ns = time.monotonic_ns() + self._timer.time_until_next_call()
+            self._motor_state_timer = None
+        else:
+            self._timer = self.create_timer(1.0 / self.motor_command_rate_hz, self.command_selector)
+            self._motor_state_timer = self.create_timer(1.0 / 30.0, self.publish_motor_state)
 
         # vbus_voltageは変化が遅いため、ODriveからは1 Hzでのみ再取得する。
-        # MotorState自体は30 Hzでpublishし、直近のキャッシュ値を載せる。
+        # MotorStateには直近に取得した電圧を載せる。
         self._vbus_voltage = 0.0
         self._last_vbus_update_time = None
         self._vbus_update_period_sec = 1.0
@@ -305,6 +332,19 @@ class VehicleInterfaceNode(Node):
         """Connect/Re-Connect to ODrive and initialize both motors."""
         try:
             self._feedback_cache.reset()
+            if self._feedback_transport == 'ascii':
+                import serial
+                port = serial.Serial(self.odrv_usb_port, self.odrv_baud_rate,
+                                     write_timeout=0.02, exclusive=True)
+                try:
+                    self._ascii_feedback = AsciiFeedback(
+                        port, (self.mtr_axis_l, self.mtr_axis_r))
+                    self._ascii_feedback.synchronize()
+                    self._ascii_missed_cycles = 0
+                except Exception:
+                    port.close()
+                    self._ascii_feedback = None
+                    raise
             self._drive_armed = not self.require_neutral and not self._emergency_stop_active
             self._neutral_received_at = None
             self.get_logger().info("connecting to ODrive...")
@@ -341,6 +381,7 @@ class VehicleInterfaceNode(Node):
             self.get_logger().info("ODrive connected and initialized!")
 
         except Exception as e:
+            self._close_ascii_feedback()
             # 右軸の接続失敗時にも先に接続した左軸をIDLEへ戻す。
             self.stop_motors()
             self.left_motor = None
@@ -587,6 +628,22 @@ class VehicleInterfaceNode(Node):
         except Exception as e:
             self.get_logger().error(f"Exception in command_selector: {e}")
 
+    def ascii_control_cycle(self):
+        """同じ周期で最新の指令を選び、書き込み後にフィードバックを取得する。"""
+        start = time.monotonic_ns()
+        try:
+            self.command_selector()
+            self.publish_motor_state()
+        finally:
+            if self._ascii_schedule == 'resume_on_overrun':
+                done = time.monotonic_ns()
+                # 固定枠を逃した場合だけ処理完了時刻を新しい基準にする。
+                # 遅れを取り戻す際の最短開始間隔は、設定周期より0.5 msだけ短くする。
+                self._ascii_grid_ns = max(self._ascii_grid_ns + self._ascii_period_ns, done)
+                next_at = max(self._ascii_grid_ns, start + self._ascii_period_ns - 500_000)
+                self._timer.timer_period_ns = max(1, next_at - time.monotonic_ns())
+                self._timer.reset()
+
     def reset_motion_limits(self):
         """停止・切断・再接続時に最終指令の履歴をゼロへ戻す。"""
         self.prev_linear_speed_cmd = 0.0
@@ -726,9 +783,16 @@ class VehicleInterfaceNode(Node):
             return
 
         try:
-            # send command to ODrive
-            self.left_motor.set_velocity(self.left_motor_sign * mtr_left_rps)
-            self.right_motor.set_velocity(self.right_motor_sign * mtr_right_rps)
+            left_rps = self.left_motor_sign * mtr_left_rps
+            right_rps = self.right_motor_sign * mtr_right_rps
+            if self._ascii_feedback is not None and self._ascii_feedback.valid:
+                self._ascii_feedback.write_velocity(left_rps, right_rps)
+            else:
+                # 再同期中は非ゼロ指令を止める。タイムアウトによるゼロはFibreで送る。
+                if self._ascii_feedback is not None and (left_rps or right_rps):
+                    return
+                self.left_motor.set_velocity(left_rps)
+                self.right_motor.set_velocity(right_rps)
 
             # keep command values in vehicle coordinate convention
             self.left_cmd_rps = mtr_left_rps
@@ -744,6 +808,10 @@ class VehicleInterfaceNode(Node):
     def publish_motor_state(self):
         """モータ制御情報を取得しpublishする関数"""
         if not self.odrive_connected:
+            return
+
+        if self._ascii_feedback is not None:
+            self.publish_ascii_motor_state()
             return
 
         timing = self._polling_timing
@@ -792,11 +860,15 @@ class VehicleInterfaceNode(Node):
             # モータ回転速度（実績）
             # 制御指令はこのfeedbackを使わない。低頻度指定時は直近の速度・電流を
             # 保持するが、位置は上で毎回実測する。stampは位置の代表時刻のまま。
+            # Iqも速度と同じ周期で取得し、車両座標の速度符号補正は適用しない。
             values, refreshed = self._feedback_cache.get(lambda: (
                 float(self.left_motor_sign * self.left_motor.get_velocity()),
                 float(self.right_motor_sign * self.right_motor.get_velocity()),
-                float(self.left_motor.get_bus_current())))
-            msg.left_vel_rps, msg.right_vel_rps, msg.ibus_a = values
+                float(self.left_motor.get_bus_current()),
+                float(self.left_motor.get_iq_measured()),
+                float(self.right_motor.get_iq_measured())))
+            (msg.left_vel_rps, msg.right_vel_rps, msg.ibus_a,
+             msg.left_iq_measured_a, msg.right_iq_measured_a) = values
             if timing:
                 feedback_end = time.perf_counter()
 
@@ -828,8 +900,54 @@ class VehicleInterfaceNode(Node):
                 timing.add(wall_ns, start, position_end, feedback_end, voltage_end,
                            time.perf_counter(), refreshed, status)
 
+    def publish_ascii_motor_state(self):
+        """全応答を確認後、計測値と直近の電圧を配信する。"""
+        clock = self.get_clock()
+        try:
+            # 前周期に応答が欠けた場合は、識別子を受け取ってから計測を再開する。
+            # 再同期に失敗した場合も、このコールバックを欠測1回と数える。
+            if not self._ascii_feedback.valid:
+                self._ascii_feedback.synchronize()
+            stamp, axes, currents, voltage = self._ascii_feedback.read(
+                lambda: clock.now().nanoseconds)
+        except (OSError, ValueError) as error:
+            # 単発の欠測ではFibre指令に触れない。過去値で補間した計測も配信しない。
+            self._ascii_missed_cycles += 1
+            if self._ascii_missed_cycles >= 3:
+                self.mark_odrive_disconnected(
+                    f'ASCIIモータ計測が3周期連続で欠測しました: {error}')
+            return
+
+        try:
+            msg = MotorState()
+            msg.stamp = Time(nanoseconds=stamp, clock_type=clock.clock_type).to_msg()
+            msg.left_cmd_rps = float(self.left_cmd_rps)
+            msg.right_cmd_rps = float(self.right_cmd_rps)
+            msg.left_pos_turns, msg.left_vel_rps = (
+                value * self.left_motor_sign for value in axes[0])
+            msg.right_pos_turns, msg.right_vel_rps = (
+                value * self.right_motor_sign for value in axes[1])
+            msg.ibus_a, msg.left_iq_measured_a, msg.right_iq_measured_a = currents
+            msg.vbus_voltage = voltage
+            self.motor_state_pub.publish(msg)
+        except Exception as error:
+            self.mark_odrive_disconnected(error)
+        else:
+            # 配信できた計測の前後だけを比較し、途切れていない欠測を数える。
+            self._ascii_missed_cycles = 0
+
+    def _close_ascii_feedback(self):
+        """通信異常時にポートと計測キャッシュを破棄する。"""
+        feedback, self._ascii_feedback = self._ascii_feedback, None
+        if feedback is not None:
+            try:
+                feedback.port.close()
+            except OSError as error:
+                self.get_logger().warning(f'ASCIIポートを閉じられませんでした: {error}')
+
     def destroy_node(self):
         """通常の停止処理後に診断CSVを保存し、制御中のファイルI/Oを避ける。"""
+        self._close_ascii_feedback()
         if self._polling_timing is not None:
             try:
                 self._polling_timing.save()
@@ -945,7 +1063,7 @@ class VehicleInterfaceNode(Node):
         if self.odrive_connected:
             return
 
-        if self.reconnect_in_progress:
+        if self.reconnect_in_progress or self._ascii_fault:
             return
 
         self.reconnect_in_progress = True
@@ -954,9 +1072,12 @@ class VehicleInterfaceNode(Node):
 
     def mark_odrive_disconnected(self, reason):
         """Mark ODrive as disconnected."""
+        if self._feedback_transport == 'ascii':
+            self._ascii_fault = True
         if self.odrive_connected:
             self.get_logger().error(f"ODrive disconnected: {reason}")
 
+        self._close_ascii_feedback()
         self.stop_motors()
         self.reset_motion_limits()
         self.odrive_connected = False

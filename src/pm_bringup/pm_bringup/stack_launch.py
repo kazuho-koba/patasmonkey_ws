@@ -568,9 +568,14 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         ],
         condition=IfCondition(use_oakd),
     )
+    mount_tf_static_only = ParameterValue(
+        LaunchConfiguration('mount_tf_static_only'), value_type=bool)
+    split_planar_twist = LaunchConfiguration('separate_planar_twist_node')
+    single_thread_math = {'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'}
     vio_odom_adapter_node = Node(
         package='pm_localization',
         executable='vio_odom_adapter_node',
+        additional_env=single_thread_math,
         name='vio_odom_adapter_node',
         output='screen',
         parameters=[{
@@ -582,6 +587,7 @@ def create_launch_description(legacy_recording=False, drive_default=True):
 
             'base_frame_id': 'base_link',
             'oak_imu_frame_id': 'openvins_imu_link',
+            'mount_tf_static_only': mount_tf_static_only,
 
             # 実効R_base_imuを明示し、TFの平行移動と一体でpose/twist/共分散を変換。
             # 実測校正済みではなく、小さな実機動作で支持された仮の取付回転。
@@ -616,6 +622,8 @@ def create_launch_description(legacy_recording=False, drive_default=True):
     planar_covariance_node = Node(
         package='pm_localization', executable='planar_twist_covariance_node',
         name='planar_vio_covariance', output='screen',
+        additional_env=single_thread_math,
+        condition=IfCondition(split_planar_twist),
     )
     # off-road local-EKF profileがVIO z poseを使う前にgateする。正常dataはそのまま通し、
     # VIO reset/divergence後は閉状態をlatchする。legacy EKF profileは引き続き
@@ -629,6 +637,11 @@ def create_launch_description(legacy_recording=False, drive_default=True):
     vio_twist_gate_node = Node(
         package="pm_localization",
         executable="vio_twist_gate_node",
+        # 統合時も独立ノードと同じ1スレッド設定で小行列の共分散を処理する。
+        additional_env=single_thread_math,
+        parameters=[{'publish_planar_twist': ParameterValue(PythonExpression([
+            "'", split_planar_twist, "'.lower() != 'true'",
+        ]), value_type=bool)}],
         name="vio_twist_gate_node",
         output="screen",
     )
@@ -702,6 +715,7 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         package="pm_localization", executable="heading_initializer_node",
         name="heading_initializer_node", output="screen",
         parameters=[str(heading_initializer_config_file), {
+            "mount_tf_static_only": mount_tf_static_only,
             "offset_deg": ParameterValue(LaunchConfiguration("_mag_offset_deg"), value_type=float),
             "declination_deg": ParameterValue(LaunchConfiguration("_mag_declination_deg"), value_type=float),
             "require_gnss": ParameterValue(use_gnss, value_type=bool),
@@ -1018,6 +1032,10 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         DeclareLaunchArgument("openvins_imu_input_diagnostics", default_value="false"),
         DeclareLaunchArgument("openvins_verbosity", default_value="WARNING",
                               description="OpenVINS console詳細度。通常はWARNING、調査時はDEBUG"),
+        DeclareLaunchArgument('mount_tf_static_only', default_value='true',
+                              description='初期方位とVIOで取付変換を静的TFから取得する'),
+        DeclareLaunchArgument('separate_planar_twist_node', default_value='false',
+                              description='平面共分散を独立ノードで配信する'),
         DeclareLaunchArgument("vio_adapter_diagnostics", default_value="false",
                               description="VIO座標変換の詳細多行console診断。推定出力とは独立"),
         DeclareLaunchArgument("vio_adapter_diagnostics_interval", default_value="1.0",
