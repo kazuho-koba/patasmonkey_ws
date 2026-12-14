@@ -4,6 +4,8 @@
   ros__parameters:
     depth_subscription_reliability: reliable
     depth_subscription_queue_depth: 3
+    # 動的TFの受信待ち履歴を起動時に設定する。混雑時の古いTFの滞留を抑える。
+    dynamic_tf_subscription_queue_depth: 20
     map_size_x: 8.0
     map_size_y: 8.0
     # セルはodom固定。保持する8m四方だけ車体yawへ追従する。

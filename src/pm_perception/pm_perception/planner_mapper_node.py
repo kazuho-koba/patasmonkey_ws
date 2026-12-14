@@ -1,4 +1,5 @@
 """従来nodeのdepth購読・撮像時刻TFを再利用する、明示選択式planner producer。"""
+from array import array
 from nav_msgs.msg import OccupancyGrid
 from pm_msgs.msg import TerrainAssessment
 from pm_perception.depth_elevation_mapper_node import DepthElevationMapper, main, yaw_from_quaternion
@@ -136,7 +137,16 @@ class PlannerMapper(DepthElevationMapper):
         stamp=Time(sec=int(model.last_stamp//1000000000),nanosec=int(model.last_stamp%1000000000))
         maps=[]
         for values,publisher in ((obstacle,self.obstacle_map),(terrain,self.terrain_map)):
-            msg=self.make_debug_grid(stamp,values,values>=0,0.,100.)
+            msg = OccupancyGrid()
+            msg.header.stamp = stamp
+            msg.header.frame_id = self.map_frame
+            msg.info.resolution = self.grid.resolution
+            msg.info.origin.orientation.w = 1.0
+            # costs()は未観測を-1、コストを0〜100のint8で返す。行優先の値を
+            # ROSの符号付きバイト配列へコピーし、再符号化と整数リストへの展開を省く。
+            data = array('b')
+            data.frombytes(values.tobytes())
+            msg.data = data
             # 車体追従領域の外接矩形はyawにより寸法が変わる。親gridは投影用なので、
             # 配信する配列そのものの寸法を設定し、原点・data長との不整合を防ぐ。
             msg.info.height,msg.info.width=values.shape

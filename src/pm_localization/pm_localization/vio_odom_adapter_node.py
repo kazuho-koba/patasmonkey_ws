@@ -13,7 +13,10 @@ from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException
 
 from pm_localization.mount_tf_listener import listen_for_mount_tf
-from pm_localization.vio_rigid_transform import transform_pose, transform_twist, yaw_alignment
+from pm_localization.vio_rigid_transform import (
+    apply_pose_transform, apply_twist_transform, prepare_pose_transform,
+    prepare_twist_transform, transform_pose, yaw_alignment,
+)
 # 過去bagの監査と既存の評価CLIのimport先を維持する。実行時の変換には
 # 以下の旧式のpose/twist補正を呼ばない。旧nodeの起動も別entry pointに限定する。
 from pm_localization.vio_legacy_transform import (  # noqa: F401
@@ -76,7 +79,7 @@ class VioOdomAdapterNode(Node):
             self.get_logger().warn('旧姿勢反転parameterは無視します。ROS quaternionと単一の剛体変換を使用します')
         self.mount = np.asarray(self.p['mount_rotation'], dtype=float).reshape(3, 3)
         # 回転行列・パラメータの誤りは、最初のdataを待たず起動時に検出する。
-        transform_twist(np.zeros(6), np.eye(6), self.mount, np.zeros(3))
+        prepare_twist_transform(self.mount, np.zeros(3))
         self.T_base_imu = None
         self.A = None
         self.b = None
@@ -134,7 +137,8 @@ class VioOdomAdapterNode(Node):
             # parameterは実効R_base_imuそのもの。TF回転へ追加乗算しないため、
             # 後日TFを校正しても、同じ回転を二度適用しない。
             matrix[:3, :3] = self.mount
-        transform_twist(np.zeros(6), np.eye(6), matrix[:3, :3], matrix[:3, 3])
+        # 取付TFは初回に固定するため、同じ原点・軸変換を各サンプルで再利用する。
+        self.twist_jacobian = prepare_twist_transform(matrix[:3, :3], matrix[:3, 3])
         self.T_base_imu = matrix
         return matrix
 
@@ -176,6 +180,8 @@ class VioOdomAdapterNode(Node):
         if not np.isfinite(self.b).all():
             self.A = self.b = None
             raise ValueError('初回参照位置が非有限')
+        # 初回整列後は整列回転とIMU原点から車体原点までのオフセットが固定される。
+        self.pose_transform = prepare_pose_transform(mount[:3, :3], mount[:3, 3], self.A, self.b)
         self.alignment_stamp = stamp
         self.get_logger().info('VIOの位置・yawを１回だけ整列。roll/pitchは重力方向を維持')
         return True
@@ -227,12 +233,11 @@ class VioOdomAdapterNode(Node):
             if self.A is None:
                 transform_pose(position, rotation, msg.pose.covariance, mount[:3, :3],
                     mount[:3, 3], np.eye(3), np.zeros(3), self.p['pose_covariance_orientation_frame'])
-            velocity, twist_cov, _ = transform_twist(twist, msg.twist.covariance,
-                mount[:3, :3], mount[:3, 3])
+            velocity, twist_cov, _ = apply_twist_transform(twist, msg.twist.covariance, self.twist_jacobian)
             if not self._initialize(position, rotation, mount, stamp):
                 return
-            point_out, rotation_out, pose_cov, _ = transform_pose(position, rotation,
-                msg.pose.covariance, mount[:3, :3], mount[:3, 3], self.A, self.b,
+            point_out, rotation_out, pose_cov, _ = apply_pose_transform(position, rotation,
+                msg.pose.covariance, self.pose_transform,
                 self.p['pose_covariance_orientation_frame'])
             out = Odometry()
             out.header.stamp = msg.header.stamp

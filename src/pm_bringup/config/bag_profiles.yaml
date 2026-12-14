@@ -30,10 +30,8 @@ mission:
   # 比較方式の入力・ゲート通過状況を後日再計算できるよう保存する。
   - /wheel/odometry/horizontal
   - /wit/imu/horizontal
-  - /vio/odometry
-  - /vio/odometry/gated
+  # 平面EKFに渡した速度は保存し、整列・ゲートの途中出力はdebugで確認する。
   - /vio/odometry/twist_planar
-  - /vio/odometry/twist_gated
   - /vio/odometry/twist_horizontal
   - /localization/horizontal_projection/diagnostics
   - /fix
@@ -112,6 +110,9 @@ debug:
   - /ov_msckf/trackhist
   - /ov_msckf/poseimu
   - /ov_msckf/pathimu
+  - /vio/odometry
+  - /vio/odometry/gated
+  - /vio/odometry/twist_gated
   - /fix/gated
   - /wit/imu/heading_calibrated
   - /odometry/gps/unverified

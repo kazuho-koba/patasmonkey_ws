@@ -19,7 +19,9 @@ from nav_msgs.msg import OccupancyGrid
 from geometry_msgs.msg import Point
 from rclpy.duration import Duration
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, qos_profile_sensor_data, ReliabilityPolicy
+from rclpy.qos import (
+    DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data,
+)
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -62,11 +64,11 @@ class _MeasuredTransformListener(TransformListener):
     BufferCore内部の同期を使用する。画像やTF messageの複製は行わない。
     """
 
-    def __init__(self, buffer, node, diagnostics_enabled=False):
+    def __init__(self, buffer, node, diagnostics_enabled=False, *, qos=None):
         self.diagnostics_enabled = bool(diagnostics_enabled)
         self._diagnostic_counters = self._empty_counters()
         self._diagnostic_lock = threading.Lock()
-        super().__init__(buffer, node)
+        super().__init__(buffer, node, qos=qos)
 
     @staticmethod
     def _empty_counters():
@@ -208,6 +210,7 @@ class DepthElevationMapper(Node):
             "diagnostic_executor_flush_period_sec": 1.0,
             # 通常は同じexecutorでTFを受信。比較時のみ専用node/threadへ移す。
             "tf_listener_dedicated_thread": False,
+            "dynamic_tf_subscription_queue_depth": 100,
             # 空文字列なら診断配列・CSVを作らない。bag forensic専用の明示opt-in。
             "forensic_output_dir": "",
             "replay_trace_output_dir": "",
@@ -332,6 +335,9 @@ class DepthElevationMapper(Node):
             value("diagnostic_executor_flush_period_sec")
         )
         self.tf_listener_dedicated_thread = bool(value("tf_listener_dedicated_thread"))
+        dynamic_tf_depth = value("dynamic_tf_subscription_queue_depth")
+        if type(dynamic_tf_depth) is not int or dynamic_tf_depth < 1:
+            raise ValueError("dynamic_tf_subscription_queue_depthには正の整数を指定してください")
         self.tf_listener_node = None
         self.tf_listener_worker = None
         if self.diagnostic_executor_flush_period_sec <= 0.0:
@@ -449,6 +455,13 @@ class DepthElevationMapper(Node):
         # bounded FIFOはdepth stampに対応するTF/CameraInfoだけを待つ。TF欠落時にもlatencyと
         # memoryを制限できる。ここで最新transformを使うと移動中robotのmapが空間的にずれる。
         self.tf_buffer = Buffer(cache_time=Duration(seconds=10.0))
+        # 動的TFの受信待ち履歴だけを設定する。撮像時刻での補間に使うバッファと、
+        # 後から起動したノードにも届く静的TFのQoSは従来の設定を使う。
+        dynamic_tf_qos = QoSProfile(
+            depth=dynamic_tf_depth,
+            history=HistoryPolicy.KEEP_LAST,
+            durability=DurabilityPolicy.VOLATILE,
+        )
         tf_owner = self
         if self.tf_listener_dedicated_thread:
             # 同じnodeを複数executorへ入れない。global topic remapを継承しつつ、
@@ -464,10 +477,10 @@ class DepthElevationMapper(Node):
             # 診断中だけlistener wrapperを使う。通常運用ではTF hot pathへ追加dispatchすら
             # 持ち込まず、Foxy標準listenerをそのまま使う。
             self.tf_listener = _MeasuredTransformListener(
-                self.tf_buffer, tf_owner, diagnostics_enabled=True
+                self.tf_buffer, tf_owner, diagnostics_enabled=True, qos=dynamic_tf_qos
             )
         else:
-            self.tf_listener = TransformListener(self.tf_buffer, tf_owner)
+            self.tf_listener = TransformListener(self.tf_buffer, tf_owner, qos=dynamic_tf_qos)
         self.pending = deque()
         # executor診断ON時だけ画像ごとの完了イベントを保持する。CSVへの書込みは
         # executor側の既存batch処理に委譲し、画像処理中にflushしない。

@@ -1,4 +1,5 @@
 """磁気補正と方位初期化で同じ校正YAMLを使い、起動前に値を検証する。"""
+import json
 import math
 from pathlib import Path
 
@@ -34,4 +35,6 @@ def prepare_magnetic_calibration(context, calibration_file):
     # bias/scaleとは適用先を分け、磁場ベクトルへoffsetを二重適用しない。
     context.launch_configurations['_mag_offset_deg'] = str(float(values['offset_deg']))
     context.launch_configurations['_mag_declination_deg'] = str(float(values['declination_deg']))
+    for key in ('bias', 'scale'):
+        context.launch_configurations[f'_mag_{key}'] = json.dumps([float(v) for v in values[key]])
     return path

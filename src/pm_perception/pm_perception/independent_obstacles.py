@@ -111,20 +111,34 @@ class IndependentObstacles:
         maximum=np.full(total,-np.inf);np.maximum.at(maximum,slots,residual)
         # 平面不成立時にもraw幅による危険を保持する。raw幅だけでfreeにはしない。
         danger=(maximum>=self.limit)|((high-low)>=self.limit)
-        for slot in np.flatnonzero(count):
+        # 3指標の閾値判定とコスト化は画像内の観測セルをまとめて計算する。
+        # 指標が揃わない場合も、有効な指標が閾値以上なら危険値100を保持する。
+        observed = np.flatnonzero(count)
+        cues = np.column_stack([f[name].ravel()[observed]
+                                for name in ('slope_deg', 'roughness', 'step_height')])
+        known = np.isfinite(cues)
+        scores = cues / np.array([slope, rough, step])
+        all_known = known.all(axis=1)
+        exceeds = np.any(known & (scores >= 1), axis=1)
+        costs = np.full(len(observed), -1, dtype=int)
+        costs[all_known] = np.rint(np.clip(scores[all_known].max(axis=1), 0, 1) * 100)
+        costs[exceeds] = 100
+        if self.keep_component_costs:
+            component_costs = np.zeros(known.shape, dtype=int)
+            component_costs[known] = np.rint(np.clip(scores[known], 0, 1) * 100)
+        for index, slot in enumerate(observed):
             yy,xx=divmod(int(slot),self.width);key=(int(origin[0]+xx),int(origin[1]+yy))
-            state=self.cells.setdefault(key,dict(obstacle=-1,terrain=-1,active=False,
-                confirmed=False,hits=0,lows=deque(maxlen=self.window)))
-            cues=np.array([f[n][yy,xx] for n in ('slope_deg','roughness','step_height')])
-            known=np.isfinite(cues);scores=cues/np.array([slope,rough,step])
+            state = self.cells.get(key)
+            if state is None:
+                state = dict(obstacle=-1, terrain=-1, active=False, confirmed=False,
+                             hits=0, lows=deque(maxlen=self.window))
+                self.cells[key] = state
             if self.keep_component_costs:
-                # 統合値と同じ閾値で正規化し、指標ごとに最後の有効値を保持する。
-                # 地形を評価できない画像で既存値を消さず、未評価セルは-1のままにする。
-                components=state.setdefault('components',[-1,-1,-1])
-                for i in np.flatnonzero(known):
-                    components[i]=int(np.rint(np.clip(scores[i],0,1)*100))
-            if np.any(scores[known]>=1):state['terrain']=100
-            elif known.all():state['terrain']=int(np.rint(np.clip(scores.max(),0,1)*100))
+                components = state.setdefault('components', [-1, -1, -1])
+                for i in np.flatnonzero(known[index]):
+                    components[i] = int(component_costs[index, i])
+            if costs[index] >= 0:
+                state['terrain'] = int(costs[index])
             if danger[slot]:
                 self.counters['hits']+=1;state['active']=True;state['obstacle']=100
                 state['lows'].clear();state['lows'].append(max(self.limit,float(maximum[slot])) if np.isfinite(maximum[slot]) else float(high[slot]-low[slot]));state['hits']+=1
@@ -132,7 +146,7 @@ class IndependentObstacles:
                 state['confirmed']=state['hits']>=self.window
                 state['ground']=float(low[slot]);state['points']=int(count[slot])
                 # 解除判定は観測窓の地面高さと点数を使う。危険セルの代表点は保持しない。
-            elif not state['active'] and known.all() and count[slot]>=self.min_points:
+            elif not state['active'] and all_known[index] and count[slot]>=self.min_points:
                 state['obstacle']=0
         # 各受理画像につき一つの窓要素。欠測を0mには変換しない。
         for key,state in self.cells.items():
@@ -151,14 +165,17 @@ class IndependentObstacles:
                 state.update(active=False,obstacle=0 if good else -1,
                              confirmed=False,hits=0)
                 self.counters['cleared']+=1
-        return len(np.flatnonzero(count))
+        return len(observed)
 
     def costs(self):
         """同一originの独立cost配列。未知セル・領域外を0で埋めない。"""
         obstacle=np.full((self.height,self.width),-1,dtype=np.int8)
-        terrain=obstacle.copy();origin=np.rint(self.origin/self.res).astype(int)
-        for key,state in self.cells.items():
-            x,y=np.asarray(key)-origin;obstacle[y,x]=state['obstacle'];terrain[y,x]=state['terrain']
+        terrain = obstacle.copy()
+        # セル座標と同じ整数格子へ原点を丸め、配列の添字は整数の差で求める。
+        ox, oy = map(int, np.rint(self.origin / self.res))
+        for (x, y), state in self.cells.items():
+            obstacle[y - oy, x - ox] = state['obstacle']
+            terrain[y - oy, x - ox] = state['terrain']
         return obstacle,terrain
 
     def component_costs(self, indices):

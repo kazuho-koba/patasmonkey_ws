@@ -195,6 +195,33 @@ def test_ros_command_timer_parameter_without_motor(monkeypatch, rate):
         rclpy.shutdown()
 
 
+def test_ascii_ros_separate_command_timer_without_motor(monkeypatch):
+    """ASCIIの指令とフィードバックを別周期で処理し、送信の重複を防ぐ。"""
+    if os.environ.get('ROS_DOMAIN_ID') != '213':
+        pytest.skip('ROS_DOMAIN_ID=213で隔離して実行する')
+    rclpy = pytest.importorskip('rclpy')
+    from rclpy.node import Node
+    from pm_control.vehicle_interface_node import VehicleInterfaceNode
+    monkeypatch.setattr(VehicleInterfaceNode, 'connect_odrive', lambda self: None)
+    calls = []
+    monkeypatch.setattr(VehicleInterfaceNode, 'command_selector', lambda self: calls.append('send'))
+    monkeypatch.setattr(VehicleInterfaceNode, 'publish_motor_state', lambda self: calls.append('read'))
+    rclpy.init(args=['--ros-args', '-p', 'motor_feedback_transport:=ascii',
+                     '-p', 'motor_ascii_command_rate_hz:=30.0', '-p', 'motor_ascii_rate_hz:=50.0'])
+    node = None
+    try:
+        node = VehicleInterfaceNode()
+        assert node._ascii_command_timer.timer_period_ns == pytest.approx(1e9 / 30, abs=1)
+        assert node._timer.timer_period_ns == pytest.approx(1e9 / 50, abs=1)
+        node._timer.callback()
+        node._ascii_command_timer.callback()
+        assert calls == ['read', 'send']
+    finally:
+        if node:
+            Node.destroy_node(node)
+        rclpy.shutdown()
+
+
 def drive(a, v, w, dt=0.04, speed_limit=None):
     """時刻を進めて速度指令を処理し、最終車輪指令の等価Twistを返す。"""
     a.now_ns += int(dt * 1e9)

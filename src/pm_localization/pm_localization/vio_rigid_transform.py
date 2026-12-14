@@ -50,29 +50,47 @@ def transform_pose(position, rotation_global_imu, covariance,
     共分散へ変換済みの場合だけorientation_error_frame='global'を指定する。
     出力順序は(p_OB, R_OB, P_pose, Jacobian)。位置・角度の交差項も保持する。
     """
-    r = _rotation(rotation_global_imu)
+    prepared = prepare_pose_transform(rotation_base_imu, translation_base_imu,
+                                      rotation_odom_global, translation_odom_global)
+    return apply_pose_transform(position, rotation_global_imu, covariance,
+                                prepared, orientation_error_frame)
+
+
+def prepare_pose_transform(rotation_base_imu, translation_base_imu,
+                           rotation_odom_global, translation_odom_global):
+    """静的取付と初回整列を検査し、pose変換に使う固定成分を得る。"""
     c = _rotation(rotation_base_imu)
     a = _rotation(rotation_odom_global)
-    p = np.asarray(position, dtype=float).reshape(3)
     t = np.asarray(translation_base_imu, dtype=float).reshape(3)
     offset = np.asarray(translation_odom_global, dtype=float).reshape(3)
-    if not all(np.isfinite(v).all() for v in (p, t, offset)):
+    if not np.isfinite(t).all() or not np.isfinite(offset).all():
         raise ValueError('位置・平行移動は有限であることが必要')
-    # base原点のIMU成分位置。右からT_IBを掛けて同じ剛体上の原点を移す。
     lever_imu = -c.T @ t
+    return c.T, a, offset, lever_imu, skew(lever_imu)
+
+
+def apply_pose_transform(position, rotation_global_imu, covariance, prepared,
+                         orientation_error_frame):
+    """検査済みの固定成分を使い、各サンプルのposeと共分散を変換する。"""
+    r = _rotation(rotation_global_imu)
+    p = np.asarray(position, dtype=float).reshape(3)
+    if not np.isfinite(p).all():
+        raise ValueError('位置・平行移動は有限であることが必要')
+    c_transpose, a, offset, lever_imu, lever_skew = prepared
+    aligned_rotation = a @ r
     lever_global = r @ lever_imu
     j = np.zeros((6, 6))
     j[:3, :3] = a
     if orientation_error_frame == 'imu':
-        j[:3, 3:] = -a @ r @ skew(lever_imu)
-        j[3:, 3:] = a @ r
+        j[:3, 3:] = -aligned_rotation @ lever_skew
+        j[3:, 3:] = aligned_rotation
     elif orientation_error_frame == 'global':
         j[:3, 3:] = -a @ skew(lever_global)
         j[3:, 3:] = a
     else:
         raise ValueError('微小角の座標系はimuまたはglobal')
     cov = j @ _covariance(covariance) @ j.T
-    return a @ (p + lever_global) + offset, a @ r @ c.T, (cov + cov.T)/2, j
+    return a @ (p + lever_global) + offset, aligned_rotation @ c_transpose, (cov + cov.T)/2, j
 
 
 def transform_twist(twist, covariance, rotation_base_imu, translation_base_imu):
@@ -83,15 +101,28 @@ def transform_twist(twist, covariance, rotation_base_imu, translation_base_imu):
     軸補正を追加せず、位置ベクトルと角速度を同じbase成分で扱う。
     戻り値は(twist_B, P_twist_B, Jacobian)。
     """
+    jacobian = prepare_twist_transform(rotation_base_imu, translation_base_imu)
+    return apply_twist_transform(twist, covariance, jacobian)
+
+
+def prepare_twist_transform(rotation_base_imu, translation_base_imu):
+    """静的取付からIMU原点・IMU軸をbase原点・base軸へ移す行列を作る。"""
     c = _rotation(rotation_base_imu)
     t = np.asarray(translation_base_imu, dtype=float).reshape(3)
-    v = np.asarray(twist, dtype=float).reshape(6)
-    if not np.isfinite(v).all() or not np.isfinite(t).all():
+    if not np.isfinite(t).all():
         raise ValueError('twist・取付位置は有限であることが必要')
     j = np.zeros((6, 6))
     j[:3, :3] = c
     j[:3, 3:] = skew(t) @ c
     j[3:, 3:] = c
+    return j
+
+
+def apply_twist_transform(twist, covariance, j):
+    """検査済みの固定行列を使い、各サンプルのtwistと共分散を変換する。"""
+    v = np.asarray(twist, dtype=float).reshape(6)
+    if not np.isfinite(v).all():
+        raise ValueError('twist・取付位置は有限であることが必要')
     cov = j @ _covariance(covariance) @ j.T
     return j @ v, (cov + cov.T)/2, j
 

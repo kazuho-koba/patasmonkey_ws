@@ -436,36 +436,50 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         name="joint_state_publisher",
         output="screen",
     )
-    imu_node = Node(
-        package="hwt905_rs485_driver",
-        executable="hwt905_imu_node",
-        name="hwt905_imu_node",
-        output="screen",
-        # IMUだけの通常スケジューリング優先度を上げ、他ノードは変更しない。
-        # niceは相対値。通常のnice=0の親から-5にする。権限不足時はnice自身が
-        # 警告し、元の優先度で実行するため、センサ起動そのものは妨げない。
-        prefix=["nice -n ", LaunchConfiguration("wit_nice")],
-        # 診断を有効化した試行だけ、終了時に同じbagディレクトリへCSVを保存する。
-        # poll_hzや通信設定は既存configのまま保持する。
-        parameters=[str(imu_config_file), {
-            # 接続先だけを切替え、baudやslave_id等の通信条件は保持する。
-            "port": LaunchConfiguration("wit_port"),
-            "timing_diagnostics": LaunchConfiguration("wit_timing_diagnostics"),
-            "recover_small_overrun": LaunchConfiguration("wit_recover_small_overrun"),
-            "timing_csv": PathJoinSubstitution([
-                str(bag_output_directory), bag_name, "wit_timing.csv",
-            ]),
-            "timing_max_samples": LaunchConfiguration("wit_timing_max_samples"),
-        }],
-    )
-    # 補正はIMU取得と別プロセスで行い、取得周期への影響を抑える。
-    mag_corrector_node = Node(
-        package="hwt905_rs485_driver",
-        executable="wit_mag_corrector",
-        name="wit_mag_corrector",
-        output="screen",
-        parameters=[mag_calibration_file],
-    )
+    def start_wit(context):
+        """検証済みの共通校正値を使い、補正トピックの発行元を1つにする。"""
+        use_worker = IfCondition(LaunchConfiguration("wit_mag_correction_worker")).evaluate(context)
+        worker_params = {}
+        if use_worker:
+            worker_params = {
+                "mag_correction_worker": True,
+                "mag_bias": json.loads(context.launch_configurations["_mag_bias"]),
+                "mag_scale": json.loads(context.launch_configurations["_mag_scale"]),
+            }
+
+        imu_node = Node(
+            package="hwt905_rs485_driver",
+            executable="hwt905_imu_node",
+            name="hwt905_imu_node",
+            output="screen",
+            # IMUだけの通常スケジューリング優先度を上げ、他ノードは変更しない。
+            # niceは相対値。通常のnice=0の親から-5にする。権限不足時はnice自身が
+            # 警告し、元の優先度で実行するため、センサ起動そのものは妨げない。
+            prefix=["nice -n ", LaunchConfiguration("wit_nice")],
+            # 診断を有効化した試行だけ、終了時に同じbagディレクトリへCSVを保存する。
+            # poll_hzや通信設定は既存configのまま保持する。
+            parameters=[str(imu_config_file), worker_params, {
+                # 接続先だけを切替え、baudやslave_id等の通信条件は保持する。
+                "port": LaunchConfiguration("wit_port"),
+                "timing_diagnostics": LaunchConfiguration("wit_timing_diagnostics"),
+                "recover_small_overrun": LaunchConfiguration("wit_recover_small_overrun"),
+                "timing_csv": PathJoinSubstitution([
+                    str(bag_output_directory), bag_name, "wit_timing.csv",
+                ]),
+                "timing_max_samples": LaunchConfiguration("wit_timing_max_samples"),
+            }],
+        )
+        if use_worker:
+            return [imu_node]
+        mag_corrector_node = Node(
+            package="hwt905_rs485_driver",
+            executable="wit_mag_corrector",
+            name="wit_mag_corrector",
+            output="screen",
+            parameters=[mag_calibration_file],
+        )
+        return [imu_node, mag_corrector_node]
+
     wheel_odometry_node = Node(
         package="pm_localization",
         executable="wheel_odometry_node",
@@ -910,8 +924,7 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         TimerAction(
             period=3.0,
             actions=[
-                imu_node,
-                mag_corrector_node,
+                OpaqueFunction(function=start_wit),
                 wheel_odometry_node,
                 ekf_local_node,
                 ekf_local_horizontal_node,
@@ -974,6 +987,11 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         DeclareLaunchArgument(
             "wit_nice", default_value="-5",
             description="Witプロセスのnice増分。通常の親nice=0から-5、0で無効化",
+        ),
+        DeclareLaunchArgument(
+            "wit_mag_correction_worker",
+            default_value="false" if legacy_recording else "true",
+            description="磁気補正をWITの別スレッドで実行する。falseは独立ノードを使う",
         ),
         DeclareLaunchArgument(
             "wit_port", default_value="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0",

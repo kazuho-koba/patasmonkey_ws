@@ -88,8 +88,10 @@ wall_nsは他ログとの区間照合用です。USB応答待ちとCPU実行待�
 自律入力は`/cmd_vel_autonomy`、手動入力は`/cmd_vel_joy`。選択・車両制約・
 車輪回転数上限の適用後の車体速度指令を`/cmd_vel`に10 Hzでpublishして記録する。
 車両設定の`motor_feedback_transport: ascii`では、左右の速度指令をUSB CDCへ
-一括送信し、同じ周期でモータ状態を取得して配信する。`motor_ascii_rate_hz`は
-10〜100 Hzで、車両設定では50 Hzとする。`motor_ascii_schedule: resume_on_overrun`
+一括送信する。車両設定では `motor_ascii_command_rate_hz` で指令送信を30 Hz、
+`motor_ascii_rate_hz` でモータ状態の取得・配信も30 Hzに設定する。各周期の
+指定範囲は10〜100 Hz。指令送信を0にすると取得周期と共有し、同じコールバックで
+送信してから状態を取得する。`motor_ascii_schedule: resume_on_overrun`
 では固定枠を維持し、次の枠を逃した時だけ処理完了後に再開する。開始間隔は
 設定周期より最大0.5 msだけ短くできる。`fixed`はROSの固定タイマーを使用する。
 フィードバックは応答を検証してから配信し、

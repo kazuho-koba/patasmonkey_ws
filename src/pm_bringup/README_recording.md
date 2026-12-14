@@ -269,6 +269,7 @@ CameraInfoは今回毎フレーム保存を維持し、固定値の間引きは�
 | GNSS | `/fix`, `/fix_velocity`, `/navpvt`, `/navrelposned`, `/navheading`, `/navstatus`, `/navstate`, `/navclock`, `/navsvin`, `/monhw` |
 | RTK | `/rtcm`, `/rxmrtcm` |
 | VOオンライン状態 | `/ov_msckf/odomimu`, `/ov_msckf/points_msckf`, `/ov_msckf/points_slam` |
+| VIOの平面速度入力 | `/vio/odometry/twist_planar` |
 | 自己位置推定 | `/odometry/local`, `/odometry/local_horizontal`, `/odometry/local_vertical`, `/odometry/global` |
 | 操作・安全・外部初期化 | `/pm/joy`, `/cmd_vel_joy`, `/cmd_vel_autonomy`, `/cmd_vel`, `/emergency_stop`, `/set_pose` |
 | OAK metadata | `/oak/diagnostics/left_frame`, `/oak/diagnostics/right_frame`, `/oak/diagnostics/color_frame`, `/oak/diagnostics/depth_frame`, `/oak/diagnostics/imu_packet`, `/oak/diagnostics/device_info` |
@@ -289,7 +290,7 @@ coreとGUIを再起動し、両マシンで同じYAML内容を使ってくださ
 [切替と今後の3D校正](../pm_localization/README_magnetic_calibration.md)を参照。bag終了後の設定記録は終了時点の設定で、実行中に書き換えた場合
 ノード起動時の値と異なり得るため、記録中に校正ファイルを変更しないでください。
 
-### 任意：debug（22 topic）
+### 任意：debug
 
 | 分類 | topic（それぞれ個別に記録） |
 |---|---|
@@ -300,6 +301,11 @@ coreとGUIを再起動し、両マシンで同じYAML内容を使ってくださ
 | GNSS/IMU gate派生 | `/fix/gated`, `/wit/imu/heading_calibrated` |
 | GNSS変換派生 | `/odometry/gps`, `/gps/filtered` |
 | RobotModel表示 | `/joint_states` |
+
+座標整列後、高さゲート通過後、速度ゲート通過後の各VIO途中出力は、推定過程を確認する
+試験でdebug bagに記録します。通常のmission bagにはOpenVINS出力と平面EKFへのVIO入力を
+記録し、後段の再演と実機入力の照合に使います。
+
 # 画像・点群の排他的分離（任意の比較モード）
 
 `mission_bag.launch.py bulk_sidecar:=true`、または`record_trial --bulk-sidecar`で、

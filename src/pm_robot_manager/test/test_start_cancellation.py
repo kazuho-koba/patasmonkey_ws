@@ -79,6 +79,7 @@ def manager(monkeypatch, tmp_path):
     node._core_start_cancel_unconfirmed = False
     node._job_cache, node._job_cache_at = set(), None
     node._operation, node._vehicle_operation = 'start_core', None
+    node._operation_generation = 0
     node._operation_targets = {'core'}
     node._states = {name: 'STOPPED' for name in node.units}
     node._states['core'] = 'STARTING'
@@ -159,6 +160,49 @@ def test_inactive_with_job_is_starting_and_queued_bag_is_not_saved(manager):
     assert node._recording_runtime['mission']['verified'] is False
     model.gnss_ready()
     assert all(value == 'inactive' for value in model.states.values())
+
+
+@pytest.mark.parametrize('failure', [None, 'partial', 'timeout'])
+def test_monitor_preserves_job_and_recorder_states(manager, monkeypatch, failure):
+    node, model = manager
+    node._operation = None
+    node._monitor_running = True
+    model.jobs.add('core')
+    model.states.update(vehicle='deactivating', mission='inactive', debug='failed')
+    node._states['mission'] = 'RUNNING'
+    monkeypatch.setattr(node, '_verify_bag_completion', lambda profile: profile == 'mission')
+
+    def read(args, **kwargs):
+        if args[1] != 'show':
+            return model.read(args, **kwargs)
+        if failure == 'timeout':
+            raise subprocess.TimeoutExpired(args, kwargs['timeout'])
+        rows = [f'Id={model.units[name]}\nActiveState={state}'
+                for name, state in model.states.items() if failure != 'partial' or name != 'core']
+        return SimpleNamespace(returncode=0, stdout='\n\n'.join(rows))
+
+    monkeypatch.setattr(module.subprocess, 'run', read)
+    node._monitor_units()
+    assert node._states == dict(core='STARTING', vehicle='STOPPING', mission='STOPPED', debug='ERROR')
+    assert node._vehicle_unit_state == 'deactivating'
+    assert not node._monitor_running
+    assert sum(args[0] == 'is-active' for args in model.calls) == (4 if failure else 0)
+
+
+def test_monitor_discards_snapshot_if_operation_already_finished(manager, monkeypatch):
+    node, model = manager
+    node._operation = None
+    node._monitor_running = True
+
+    def snapshot():
+        node._operation_generation += 1
+        node._states['core'] = 'RUNNING'
+        return dict.fromkeys(model.units.values(), 'inactive')
+
+    monkeypatch.setattr(node, '_monitor_unit_states', snapshot)
+    node._monitor_units()
+    assert node._states['core'] == 'RUNNING'
+    assert not node._monitor_running
 
 
 def test_stop_after_success_before_worker_exit_also_cancels(manager):

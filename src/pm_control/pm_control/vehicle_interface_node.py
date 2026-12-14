@@ -230,6 +230,8 @@ class VehicleInterfaceNode(Node):
                                ParameterDescriptor(read_only=True))
         self.declare_parameter('motor_ascii_rate_hz', 100.0,
                                ParameterDescriptor(read_only=True))
+        self.declare_parameter('motor_ascii_command_rate_hz', 0.0,
+                               ParameterDescriptor(read_only=True))
         self.declare_parameter('motor_ascii_schedule', 'fixed',
                                ParameterDescriptor(read_only=True))
         self._feedback_transport = self.get_parameter('motor_feedback_transport').value
@@ -238,6 +240,9 @@ class VehicleInterfaceNode(Node):
         self._ascii_rate_hz = float(self.get_parameter('motor_ascii_rate_hz').value)
         if not math.isfinite(self._ascii_rate_hz) or not 10.0 <= self._ascii_rate_hz <= 100.0:
             raise ValueError('motor_ascii_rate_hzは10〜100 Hzの有限値が必要です')
+        ascii_command_rate_hz = self.get_parameter('motor_ascii_command_rate_hz').value
+        if ascii_command_rate_hz != 0.0 and not 10.0 <= ascii_command_rate_hz <= 100.0:
+            raise ValueError('motor_ascii_command_rate_hzは0または10〜100 Hzを指定してください')
         self._ascii_schedule = self.get_parameter('motor_ascii_schedule').value
         if self._ascii_schedule not in ('fixed', 'resume_on_overrun'):
             raise ValueError('motor_ascii_scheduleはfixedまたはresume_on_overrunを指定してください')
@@ -304,13 +309,19 @@ class VehicleInterfaceNode(Node):
         # self.accumerated_ver_err_left = 0.0
         # self.accumerated_ver_err_right = 0.0
 
-        # ASCIIは単一コールバックで指令送信からフィードバックの検証までを行う。
-        # Fibreを選ぶ場合は既存の個別周期で処理する。
+        # ASCIIの送信周期が0なら従来どおり読み取りと同じ周期で送る。個別に設定した場合も、
+        # 同じexecutorで各コールバックを直列に処理し、USB接続を同時に使わない。
         if self._feedback_transport == 'ascii':
             self._ascii_period_ns = round(1e9 / self._ascii_rate_hz)
+            steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
+            separate_command = ascii_command_rate_hz > 0.0
             self._timer = self.create_timer(
-                self._ascii_period_ns / 1e9, self.ascii_control_cycle,
-                clock=Clock(clock_type=ClockType.STEADY_TIME))
+                self._ascii_period_ns / 1e9,
+                lambda: self.ascii_control_cycle(send_command=not separate_command),
+                clock=steady_clock)
+            if separate_command:
+                self._ascii_command_timer = self.create_timer(
+                    1.0 / ascii_command_rate_hz, self.command_selector, clock=steady_clock)
             self._ascii_grid_ns = time.monotonic_ns() + self._timer.time_until_next_call()
             self._motor_state_timer = None
         else:
@@ -628,11 +639,12 @@ class VehicleInterfaceNode(Node):
         except Exception as e:
             self.get_logger().error(f"Exception in command_selector: {e}")
 
-    def ascii_control_cycle(self):
-        """同じ周期で最新の指令を選び、書き込み後にフィードバックを取得する。"""
+    def ascii_control_cycle(self, *, send_command=True):
+        """フィードバックを取得し、周期を共有する設定では先に最新指令を送る。"""
         start = time.monotonic_ns()
         try:
-            self.command_selector()
+            if send_command:
+                self.command_selector()
             self.publish_motor_state()
         finally:
             if self._ascii_schedule == 'resume_on_overrun':

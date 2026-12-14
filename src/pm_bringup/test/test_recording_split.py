@@ -110,6 +110,9 @@ def test_profiles_are_disjoint_and_cover_legacy_topics():
     assert set(old) <= mission | debug
     assert {'/parameter_events','/set_pose','/wheel/odometry','/motor_state','/tf_static'} <= mission
     assert '/ov_msckf/trackhist' in debug
+    # 再演の起点と平面EKFへの実入力をmissionに残し、VIO途中出力はdebugで記録する。
+    assert {'/ov_msckf/odomimu', '/vio/odometry/twist_planar'} <= mission
+    assert {'/vio/odometry', '/vio/odometry/gated', '/vio/odometry/twist_gated'} <= debug
     assert {'/oak/stereo/confidence/image_raw', '/oak/stereo/disparity/image_raw',
             '/oak/stereo/recording_snapshot', '/oak/diagnostics/confidence_frame',
             '/oak/diagnostics/disparity_frame'} <= mission

@@ -95,6 +95,7 @@ class RobotManager(Node):
         self._vehicle_stamp = None
         self._vehicle_unit_state = 'unknown'
         self._operation = None
+        self._operation_generation = 0
         self._operation_targets = set()
         # STOPは開始workerを新しく並列起動せず、既存workerへ取消を通知する。
         self._core_start_cancel = threading.Event()
@@ -201,13 +202,34 @@ class RobotManager(Node):
                 if attempt == 2:
                     raise
                 time.sleep(0.25)
-        state = result.stdout.strip()
-        if state == 'inactive' and component in self._queued_start_components():
-            state = 'activating'
+        state = self._effective_unit_state(component, result.stdout.strip())
         if component == 'vehicle':
             with self._lock:
-                self._vehicle_unit_state = state or 'unknown'
+                self._vehicle_unit_state = state
+        return state
+
+    def _effective_unit_state(self, component, state):
+        if state == 'inactive' and component in self._queued_start_components():
+            return 'activating'
         return state or 'unknown'
+
+    def _monitor_unit_states(self):
+        """毎秒の状態照会をまとめ、応答が不完全な場合は個別照会に戻す。"""
+        units = set(self.units.values())
+        try:
+            # 状態の参照は一般権限で行える。開始・停止の権限設定は従来どおり使う。
+            result = subprocess.run(
+                ['systemctl', 'show', '--property=Id', '--property=ActiveState', *sorted(units)],
+                check=False, capture_output=True, text=True, timeout=1.0)
+            if result.returncode == 0:
+                rows = [dict(line.split('=', 1) for line in block.splitlines())
+                        for block in result.stdout.strip().split('\n\n')]
+                states = {row['Id']: row['ActiveState'] for row in rows}
+                if len(rows) == len(units) and states.keys() == units and all(states.values()):
+                    return states
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
+            pass
+        return None
 
     def _refresh_initial_state(self):
         for component in self.units:
@@ -316,11 +338,20 @@ class RobotManager(Node):
 
     def _monitor_units(self):
         try:
+            with self._lock:
+                generation = self._operation_generation
+            states = self._monitor_unit_states()
             for component in self.units:
                 with self._lock:
+                    # 一括照会中に開始・停止要求を受けた場合は、次周期に状態を取り直す。
+                    if generation != self._operation_generation or self._operation is not None:
+                        return
                     if component == 'vehicle' and self._vehicle_operation is not None:
                         continue
-                unit_state = self._unit_state(component)
+                if states is None:
+                    unit_state = self._unit_state(component)
+                else:
+                    unit_state = self._effective_unit_state(component, states[self.units[component]])
                 if component in self.PROFILES:
                     if self._cancel_missing_stopped_bag(component, unit_state):
                         continue
@@ -328,12 +359,15 @@ class RobotManager(Node):
                     previous = self._states[component]
                 if component in self.PROFILES and unit_state == 'inactive':
                     if previous == 'RUNNING':
-                        if self._verify_bag_completion(component):
-                            self._set_component(component, 'STOPPED', '')
-                        else:
-                            self._set_component(
-                                component, 'ERROR',
-                                'bag終了後の保存検証に成功していません')
+                        verified = self._verify_bag_completion(component)
+                        with self._lock:
+                            if generation != self._operation_generation:
+                                return
+                            if verified:
+                                self._set_component(component, 'STOPPED', '')
+                            else:
+                                self._set_component(
+                                    component, 'ERROR', 'bag終了後の保存検証に成功していません')
                         continue
                 state = self._state_from_unit(unit_state)
                 # 正常終了を確認できなかった走行STOPのエラーは、active監視で消さない。
@@ -348,9 +382,11 @@ class RobotManager(Node):
                         state = 'ERROR'
                         error = self._errors['core'] or '開始予約の取消を確認できません。STOPを再実行してください'
                     # 状態照会中に走行workerが開始した場合も、WAITを古い観測で上書きしない。
-                    if self._operation is not None or (
+                    if generation != self._operation_generation or self._operation is not None or (
                             component == 'vehicle' and self._vehicle_operation is not None):
                         continue
+                    if component == 'vehicle':
+                        self._vehicle_unit_state = unit_state
                     self._set_component(component, state, error)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             self.get_logger().warning(
@@ -411,6 +447,7 @@ class RobotManager(Node):
                     self._operation or 'vehicle '+str(self._vehicle_operation))
                 return False
             self._operation = operation
+            self._operation_generation += 1
             if operation == 'start_core':
                 self._core_start_cancel.clear()
             self._operation_targets = set(transitions)
@@ -482,6 +519,7 @@ class RobotManager(Node):
                 response.success, response.message = True, '走行許可は要求された状態です'
                 return response
             self._vehicle_operation = action
+            self._operation_generation += 1
             self._states['vehicle'] = 'STARTING' if action == 'start' else 'STOPPING'
             self._errors['vehicle'] = ''
         response.success, response.message = True, 'vehicle '+action+'要求を受け付けました'
