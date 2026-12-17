@@ -17,5 +17,6 @@ setup(name='pm_planner', version='0.1.0', packages=find_packages(),
                                         'mppi_poc = pm_planner.mppi_poc_node:main',
                                         'mppi_live_demo = pm_planner.mppi_live_demo:main',
                                         'mppi_sim = pm_planner.mppi_sim:main',
+                                        'planner_pair = pm_planner.planner_pair:main',
                                         'execution_manager = pm_planner.execution_manager:main',
                                         'preview_mission = pm_planner.cli:main']})

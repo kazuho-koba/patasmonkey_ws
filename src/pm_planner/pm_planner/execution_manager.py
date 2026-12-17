@@ -32,7 +32,7 @@ class ExecutionManager(Node):
     手動介入・停止・期限切れはラッチし、復旧しただけでは再開しない。
     SetBoolの非同期応答と実車statusの両方を確認してから出力を許可する。
     """
-    def __init__(self,parameter_overrides=None):
+    def __init__(self,parameter_overrides=None,*,shared_buffer=None):
         # FoxyのTransformListenerは相対名tf/tf_staticで購読する。
         # plannerのnamespaceへ閉じ込めず、車両全体のTFを購読する。
         super().__init__('execution_manager',namespace='/pm/planner',parameter_overrides=parameter_overrides,
@@ -78,7 +78,9 @@ class ExecutionManager(Node):
         self.pending_reference=None
         self.terrain=None;self.terrain_received=None;self.terrain_stamp=None;self.terrain_frame=None
         self.terrain_error='hazard map未受信'
-        self.tf_buffer=Buffer();self.tf_listener=TransformListener(self.tf_buffer,self)
+        # Coreでバッファを共有する場合、受信は専用ノードだけが担当する。
+        self.tf_buffer = Buffer() if shared_buffer is None else shared_buffer
+        self.tf_listener = TransformListener(self.tf_buffer, self) if shared_buffer is None else None
         self.emergency=False
         self.pose_fault='';self.pose_history=None
         latched=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)

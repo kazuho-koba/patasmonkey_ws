@@ -38,6 +38,20 @@ def test_core_planner_config_uses_shared_package(monkeypatch):
     monkeypatch.setattr(module,'get_package_share_directory',lambda name:'/test/share/'+name)
     monkeypatch.setattr(module,'Node',lambda **kwargs:calls.append(kwargs))
     module.generate_launch_description()
+    # GNSSと合成ノードが使える場合だけ共有プロセスを起動する。
+    from launch import LaunchContext
+    context = LaunchContext()
+    for mode, gnss, dedicated, enabled, expected in [
+        ('separated_offroad','true','true','true',['planner_pair']),
+        ('separated_offroad','false','true','true',['execution_manager','planner_preview']),
+        ('legacy','true','true','true',['execution_manager','planner_preview']),
+        ('separated_offroad','true','false','true',['execution_manager','planner_preview']),
+        ('separated_offroad','true','true','false',[]),
+    ]:
+        context.launch_configurations.update(localization_mode=mode,use_gnss=gnss,
+            use_planner_tf=dedicated,use_execution_manager=enabled)
+        assert [item['executable'] for item in calls if item['package']=='pm_planner'
+                and item['condition'].evaluate(context)] == expected
     preview=next(item for item in calls if item['executable']=='planner_preview')
     assert preview['parameters'][0]=='/test/share/pm_config/config/planner.yaml'
     workspace=ROOT.parent

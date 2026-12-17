@@ -5,6 +5,7 @@ import rclpy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from tf2_msgs.msg import TFMessage
 from tf2_ros import TransformBroadcaster
 from pm_localization.local_odometry_composer_node import (
     quaternion_from_rpy, rpy_from_quaternion)
@@ -21,6 +22,8 @@ class GlobalSeparatedComposer(Node):
         self.local = None
         self.pub = self.create_publisher(Odometry, '/odometry/global', 20)
         self.broadcaster = TransformBroadcaster(self)
+        # 通常のTFツリーを維持し、経路側が必要とする変換だけを別途配信する。
+        self.planner_tf = self.create_publisher(TFMessage, '/pm/planner/map_odom_tf', 100)
         self.create_subscription(Odometry, '/odometry/local', self.local_callback, 50)
         self.create_subscription(Odometry, '/odometry/global_horizontal', self.global_callback, 20)
 
@@ -77,6 +80,9 @@ class GlobalSeparatedComposer(Node):
         transform.transform.rotation.z = math.sin(angle/2)
         transform.transform.rotation.w = math.cos(angle/2)
         self.broadcaster.sendTransform(transform)
+        # 同じ推定時刻・姿勢を使う。経路側が従来方式なら追加の変換や送信を省く。
+        if self.planner_tf.get_subscription_count():
+            self.planner_tf.publish(TFMessage(transforms=[transform]))
 
 
 def main(args=None):

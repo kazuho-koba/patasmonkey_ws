@@ -48,7 +48,7 @@ def yaw_from_quaternion(q):
 
 
 class PreviewNode(Node):
-    def __init__(self,parameter_overrides=None):
+    def __init__(self,parameter_overrides=None,*,shared_buffer=None):
         # FoxyのTransformListenerは相対名tf/tf_staticで購読する。
         # plannerのnamespaceへ閉じ込めず、車両全体のTFを購読する。
         super().__init__('preview',namespace='/pm/planner',parameter_overrides=parameter_overrides,
@@ -72,7 +72,9 @@ class PreviewNode(Node):
         self.points=[];self.pose=None;self.pose_received=None;self.pose_error='pose未受信'
         self.fix=None;self.gps=None;self.load_state='IDLE';self.load_error='';self.provenance={}
         self.future=None;self.generation=0;self.waiting=False;self.convert_index=0
-        self.buffer=Buffer(cache_time=Duration(seconds=30.));self.listener=TransformListener(self.buffer,self)
+        # Coreでバッファを共有する場合、受信は専用ノードだけが担当する。
+        self.buffer = Buffer(cache_time=Duration(seconds=30.)) if shared_buffer is None else shared_buffer
+        self.listener = TransformListener(self.buffer, self) if shared_buffer is None else None
         latched=QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE,durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.path_pub=self.create_publisher(Path,'~/reference_path',latched)
         self.reference_pub=self.create_publisher(String,'~/reference',latched)

@@ -35,13 +35,25 @@ def generate_launch_description():
     legacy = ["'odom' if '", LaunchConfiguration('localization_mode'), "' == 'legacy' else 'map'"]
     fix = ["'/fix' if '", LaunchConfiguration('localization_mode'), "' == 'legacy' else '/fix/gated'"]
     pose = ["'/odometry/local' if '", LaunchConfiguration('localization_mode'), "' == 'legacy' else '/odometry/global'"]
+    # map→odomの発行元がない構成と、任意のTFが必要な構成では従来の2プロセスを使う。
+    description.add_action(DeclareLaunchArgument(
+        'use_planner_tf', default_value='true',
+        description='GNSS利用時に経路用のmap→odomを専用スレッドで受信する'))
+    enabled = ["'", LaunchConfiguration('use_execution_manager'), "'.lower() in ('true','1')"]
+    dedicated = ["'", LaunchConfiguration('use_planner_tf'), "'.lower() in ('true','1')",
+                 " and '", LaunchConfiguration('use_gnss'), "' == 'true'",
+                 " and '", LaunchConfiguration('localization_mode'), "' != 'legacy'"]
+    separate = IfCondition(PythonExpression(enabled + [" and not ("] + dedicated + [")"]))
+    options = {'managed_mission_enabled': True, 'planning_frame': PythonExpression(legacy),
+               'navsat_world_frame': PythonExpression(legacy), 'gnss_topic': PythonExpression(fix),
+               'pose_topic': PythonExpression(pose)}
+    description.add_action(Node(package='pm_planner', executable='planner_pair',
+        parameters=[planner_config, options], output='screen',
+        condition=IfCondition(PythonExpression(enabled + [" and "] + dedicated))))
     description.add_action(Node(package='pm_planner', executable='execution_manager',
         parameters=[planner_config,{'pose_topic':PythonExpression(pose)}],output='screen',
-        condition=IfCondition(LaunchConfiguration('use_execution_manager'))))
+        condition=separate))
     description.add_action(Node(package='pm_planner', executable='planner_preview',
-        name='preview', namespace='pm/planner', parameters=[planner_config, {
-            'managed_mission_enabled': True, 'planning_frame': PythonExpression(legacy),
-            'navsat_world_frame': PythonExpression(legacy), 'gnss_topic': PythonExpression(fix),
-            'pose_topic': PythonExpression(pose)}], output='screen',
-        condition=IfCondition(LaunchConfiguration('use_execution_manager'))))
+        name='preview', namespace='pm/planner', parameters=[planner_config, options],
+        output='screen', condition=separate))
     return description

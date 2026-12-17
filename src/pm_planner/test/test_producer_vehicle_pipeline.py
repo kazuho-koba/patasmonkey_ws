@@ -47,6 +47,8 @@ def test_real_producer_gui_mppi_and_vehicle_arbitration(tmp_path,monkeypatch):
         'vehicle_interface_node':yaml.safe_load((ws/'src/pm_config/config/vehicle_control.yaml').read_text())['vehicle_interface_node']['ros__parameters'],
         'depth_elevation_mapper':yaml.safe_load((ws/'src/pm_config/config/planner_perception.yaml').read_text())['/**']['ros__parameters']}
     configs['vehicle_interface_node']['require_neutral_on_start']=True
+    # ASCII通信はMotorControllerの外で実ポートを開く。模擬モーター内で完結する経路に限定する。
+    configs['vehicle_interface_node']['motor_feedback_transport']='fibre'
     base_init=Node.__init__
     def init(node,name,*args,**kwargs):
         if name in configs:

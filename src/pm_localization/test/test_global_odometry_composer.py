@@ -17,13 +17,15 @@ def make_odom(t, x,y,z,roll,pitch,yaw):
 
 
 def test_composes_pose_and_tf():
-    output=[]; transforms=[]
+    output=[]; transforms=[]; dedicated=[]
     local=make_odom(100,2.,3.,4.,.1,.2,.3)
     horizontal=make_odom(100,10.,20.,0.,0.,0.,.8)
     stub=SimpleNamespace(local=local,pub=SimpleNamespace(publish=output.append),
+                         planner_tf=SimpleNamespace(get_subscription_count=lambda:1,publish=dedicated.append),
                          broadcaster=SimpleNamespace(sendTransform=transforms.append))
     GlobalSeparatedComposer.global_callback(stub,horizontal)
-    assert len(output)==len(transforms)==1
+    assert len(output)==len(transforms)==len(dedicated)==1
+    assert dedicated[0].transforms==transforms
     msg,tf=output[0],transforms[0]
     assert msg.pose.pose.position.z==4.
     assert rpy_from_quaternion(msg.pose.pose.orientation)==pytest.approx((.1,.2,.8))
@@ -34,7 +36,8 @@ def test_composes_pose_and_tf():
     # 時刻の古いlocalを使ったglobal出力やTFを出さない。
     horizontal.header.stamp.sec=101
     GlobalSeparatedComposer.global_callback(stub,horizontal)
-    assert len(output)==len(transforms)==1
+    assert len(output)==len(transforms)==len(dedicated)==1
+    assert dedicated[0].transforms==transforms
 
 
 def test_covariance_cross_terms_do_not_mix_independent_estimators():
@@ -47,6 +50,7 @@ def test_covariance_cross_terms_do_not_mix_independent_estimators():
     horizontal.pose.covariance[7]=3.0
     local.pose.covariance[14]=123.0
     stub=SimpleNamespace(local=local,pub=SimpleNamespace(publish=output.append),
+                         planner_tf=SimpleNamespace(get_subscription_count=lambda:0),
                          broadcaster=SimpleNamespace(sendTransform=lambda _: None))
     GlobalSeparatedComposer.global_callback(stub,horizontal)
     assert output[0].pose.covariance[2] == 0.0
@@ -61,6 +65,7 @@ def test_relative_height_can_change_without_changing_horizontal_solution():
     local=make_odom(100,0.,0.,0.,.1,.2,.3)
     horizontal=make_odom(100,10.,20.,0.,0.,0.,.8)
     stub=SimpleNamespace(local=local,pub=SimpleNamespace(publish=output.append),
+                         planner_tf=SimpleNamespace(get_subscription_count=lambda:0),
                          broadcaster=SimpleNamespace(sendTransform=lambda _: None))
     GlobalSeparatedComposer.global_callback(stub,horizontal)
     local.pose.pose.position.z=1.25

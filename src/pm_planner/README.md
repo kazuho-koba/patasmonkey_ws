@@ -565,3 +565,15 @@ perception cost接続は以下の任意機能で提供します。3 modeのGUI�
 
 障害物・unknown付近の希望離隔と低速化は`clearance_distance_m`、`clearance_cost_weight`、
 `clearance_min_speed_mps`で設定する。意味・式・負荷対策は[認識入力の説明](README_perception_input.md#希望離隔と接近時の低速化)を参照。
+
+### Core起動時の経路用TF
+
+GNSSを使う非legacy構成では、`pm_core.launch.py` が既定で `planner_pair` を起動する。
+経路プレビューと実行管理は従来のノード名を保ち、同じプロセスでTFバッファを共有する。
+専用スレッドは `/pm/planner/map_odom_tf`（`tf2_msgs/msg/TFMessage`）から
+`map → odom` を受信する。自己位置と経路は `map`、地図は `odom` を想定する。
+通常の `/tf` と `/tf_static` はほかのノード向けに引き続き配信される。
+
+静的TFや別の座標変換が必要な場合、または専用トピックのない旧版の自己位置推定を
+使う場合は、Coreの起動引数に `use_planner_tf:=false` を指定する。
+専用配信が途絶えても最新時刻の変換で代用しない。
