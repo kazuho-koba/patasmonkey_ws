@@ -98,7 +98,8 @@ class VioOdomAdapterNode(Node):
         self.pub = self.create_publisher(Odometry, self.p['output_topic'], 10)
         self.diagnostics = self.create_publisher(DiagnosticArray, self.p['diagnostics_topic'], 10)
         self.create_subscription(Odometry, self.p['input_topic'], self.odom_callback, 50)
-        self.create_subscription(Odometry, self.p['initial_reference_topic'], self.reference_callback, 50)
+        self.reference_subscription = self.create_subscription(
+            Odometry, self.p['initial_reference_topic'], self.reference_callback, 50)
         self.create_subscription(String, self.p['initialization_status_topic'], self.heading_callback, 10)
         self.create_timer(self.p['diagnostics_interval_sec'], self.publish_diagnostics)
         self.get_logger().info('rigid VIO adapter起動。取付回転のsource=' + self.p['mount_rotation_source'])
@@ -182,7 +183,10 @@ class VioOdomAdapterNode(Node):
             raise ValueError('初回参照位置が非有限')
         # 初回整列後は整列回転とIMU原点から車体原点までのオフセットが固定される。
         self.pose_transform = prepare_pose_transform(mount[:3, :3], mount[:3, 3], self.A, self.b)
+        # 変換の確定後は初回参照を使わない。方位の状態監視は維持する。
         self.alignment_stamp = stamp
+        self.destroy_subscription(self.reference_subscription)
+        self.references.clear()
         self.get_logger().info('VIOの位置・yawを１回だけ整列。roll/pitchは重力方向を維持')
         return True
 

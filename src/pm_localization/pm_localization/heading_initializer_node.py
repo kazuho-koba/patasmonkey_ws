@@ -205,13 +205,15 @@ class HeadingInitializerNode(Node):
 
     def imu_callback(self, msg):
         now = self.now()
-        output = copy.deepcopy(msg)
-        roll, pitch, yaw = rpy_from_quaternion(msg.orientation)
-        q = quaternion_from_rpy(roll, pitch, wrap_pi(yaw+self.p['yaw_correction_radians']))
-        output.orientation.x, output.orientation.y, output.orientation.z, output.orientation.w = q
-        self.legacy_imu_pub.publish(output)
+        # 出力先がないときは互換用の変換だけを省き、初期化処理は続ける。
+        if self.legacy_imu_pub.get_subscription_count():
+            output = copy.deepcopy(msg)
+            roll, pitch, yaw = rpy_from_quaternion(msg.orientation)
+            q = quaternion_from_rpy(roll, pitch, wrap_pi(yaw+self.p['yaw_correction_radians']))
+            output.orientation.x, output.orientation.y, output.orientation.z, output.orientation.w = q
+            self.legacy_imu_pub.publish(output)
         if self.state == 'READY':
-            # 補正済みIMUの発行後は、磁気との時刻照合を省く。
+            # 初期化後は購読者の有無にかかわらず、磁気との時刻照合を省く。
             return
         self.last_imu = (msg, now)
         self.imu_cache[stamp_key(msg)] = msg

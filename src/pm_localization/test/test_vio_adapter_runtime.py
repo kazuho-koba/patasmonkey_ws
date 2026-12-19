@@ -81,6 +81,8 @@ def test_waits_for_ready_and_matching_reference(make_node):
     node.heading_callback(String(data=json.dumps({'state': 'READY'})))
     node.odom_callback(message())
     assert len(node.pub.messages) == 1
+    assert node.reference_subscription not in node.subscriptions
+    assert not node.references
     output = node.pub.messages[0]
     assert output.header.frame_id == 'odom' and output.child_frame_id == 'base_link'
     assert np.allclose([output.pose.pose.position.x, output.pose.pose.position.y, output.pose.pose.position.z], [5., -2., .1])
@@ -99,6 +101,12 @@ def test_timestamp_match_required(make_node):
     node.reference_callback(reference(3.))
     node.odom_callback(message(10.))
     assert not node.pub.messages and node.A is None
+    # 時刻が合う参照が届くまでは購読を維持し、整列後に解除する。
+    assert node.reference_subscription in node.subscriptions
+    node.reference_callback(reference(11.))
+    node.odom_callback(message(11.))
+    assert len(node.pub.messages) == 1
+    assert node.reference_subscription not in node.subscriptions
 
 
 def test_effective_mount_is_not_multiplied_twice(make_node):

@@ -93,6 +93,7 @@ def test_ready_releases_only_initialization_inputs():
         node = HeadingInitializerNode()
         try:
             node.legacy_imu_pub = Mock()
+            node.legacy_imu_pub.get_subscription_count.return_value = 0
             node.gps_pub = Mock()
             node.status_pub = Mock()
             node.set_state('AXES_VERIFY', '座標軸の検証中')
@@ -105,6 +106,7 @@ def test_ready_releases_only_initialization_inputs():
             node.mag_callback(mag)
             node.imu_callback(imu)
             assert node.imu_cache and node.mag_cache
+            node.legacy_imu_pub.publish.assert_not_called()
             gps = Odometry()
             node.gps_callback(gps)
             node.gps_pub.publish.assert_not_called()
@@ -112,10 +114,13 @@ def test_ready_releases_only_initialization_inputs():
             node.set_state('READY', '初期化完了')
             assert {sub.topic_name for sub in node.subscriptions} == {
                 '/wit/imu', '/odometry/gps/unverified', '/tf_static'}
-            node.imu_callback(imu)
+            # 初期化後に購読を開始し、切断してから再び接続する。
+            for subscribers, expected in [(1, 1), (0, 1), (1, 2)]:
+                node.legacy_imu_pub.get_subscription_count.return_value = subscribers
+                node.imu_callback(imu)
+                assert node.legacy_imu_pub.publish.call_count == expected
             node.gps_callback(gps)
             assert not node.imu_cache and not node.mag_cache
-            assert node.legacy_imu_pub.publish.call_count == 2
             node.gps_pub.publish.assert_called_once_with(gps)
             assert 'READY' in node.status_pub.publish.call_args.args[0].data
         finally:
