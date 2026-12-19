@@ -78,3 +78,47 @@ def test_gps_verify_timeout_reports_missing_input():
         fail=errors.append)
     HeadingInitializerNode.tick(stub)
     assert errors == ['確認できません: datum後のGNSS変換出力']
+
+
+def test_ready_releases_only_initialization_inputs():
+    """初期化完了後も補正済みIMU、GPS、状態通知の発行を維持する。"""
+    from unittest.mock import Mock
+
+    import rclpy
+    from nav_msgs.msg import Odometry
+    from sensor_msgs.msg import Imu, MagneticField
+
+    rclpy.init(args=['--ros-args', '-p', 'mount_tf_static_only:=true'])
+    try:
+        node = HeadingInitializerNode()
+        try:
+            node.legacy_imu_pub = Mock()
+            node.gps_pub = Mock()
+            node.status_pub = Mock()
+            node.set_state('AXES_VERIFY', '座標軸の検証中')
+            assert len(node.initial_inputs) == 5
+            # 異なる時刻の観測を残し、完了時に両方のキャッシュが空になることを確認する。
+            mag = MagneticField()
+            mag.header.stamp.sec = 1
+            imu = Imu()
+            imu.orientation.w = 1.
+            node.mag_callback(mag)
+            node.imu_callback(imu)
+            assert node.imu_cache and node.mag_cache
+            gps = Odometry()
+            node.gps_callback(gps)
+            node.gps_pub.publish.assert_not_called()
+
+            node.set_state('READY', '初期化完了')
+            assert {sub.topic_name for sub in node.subscriptions} == {
+                '/wit/imu', '/odometry/gps/unverified', '/tf_static'}
+            node.imu_callback(imu)
+            node.gps_callback(gps)
+            assert not node.imu_cache and not node.mag_cache
+            assert node.legacy_imu_pub.publish.call_count == 2
+            node.gps_pub.publish.assert_called_once_with(gps)
+            assert 'READY' in node.status_pub.publish.call_args.args[0].data
+        finally:
+            node.destroy_node()
+    finally:
+        rclpy.shutdown()

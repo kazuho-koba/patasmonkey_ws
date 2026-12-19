@@ -129,12 +129,18 @@ class HeadingInitializerNode(Node):
         # 旧観測topicは互換性のため保持する。新しい初期化・navsatには使用しない。
         self.legacy_imu_pub = self.create_publisher(Imu, self.p['output_imu_topic'], 50)
         self.create_subscription(Imu, self.p['input_imu_topic'], self.imu_callback, qos_profile_sensor_data)
-        self.create_subscription(MagneticField, '/wit/mag_corrected', self.mag_callback, qos_profile_sensor_data)
-        self.create_subscription(Odometry, self.p['wheel_odom_topic'], self.wheel_callback, qos_profile_sensor_data)
-        self.create_subscription(Odometry, '/odometry/local_horizontal', self.local_callback, 20)
-        self.create_subscription(Odometry, '/odometry/global', self.global_callback, 20)
         self.create_subscription(Odometry, '/odometry/gps/unverified', self.gps_callback, 10)
-        self.create_subscription(NavSatFix, self.p['gnss_fix_topic'], self.fix_callback, qos_profile_sensor_data)
+        # 初期化の完了後も補正済みIMUとGPSを発行するため、上の2つの購読は残す。
+        self.initial_inputs = [
+            self.create_subscription(
+                MagneticField, '/wit/mag_corrected', self.mag_callback, qos_profile_sensor_data),
+            self.create_subscription(
+                Odometry, self.p['wheel_odom_topic'], self.wheel_callback, qos_profile_sensor_data),
+            self.create_subscription(Odometry, '/odometry/local_horizontal', self.local_callback, 20),
+            self.create_subscription(Odometry, '/odometry/global', self.global_callback, 20),
+            self.create_subscription(
+                NavSatFix, self.p['gnss_fix_topic'], self.fix_callback, qos_profile_sensor_data),
+        ]
         self.local_service = self.create_client(SetPose, self.p['local_set_pose_service'])
         self.global_service = self.create_client(SetPose, '/localization/global/set_pose')
         self.datum_service = self.create_client(SetDatum, self.p['navsat_set_datum_service'])
@@ -151,6 +157,14 @@ class HeadingInitializerNode(Node):
             self.deadline = self.now() + self.p['service_timeout_sec']
         if changed:
             self.get_logger().info('%s: %s' % (state, reason))
+        if state == 'READY' and self.state != 'READY':
+            # 初期化は起動ごとに一度だけ行う。静止判定とEKFの検証、GNSS有効時の
+            # 座標軸の確認が済んだら、専用の購読を解除し、未照合の観測を破棄する。
+            for subscription in self.initial_inputs:
+                self.destroy_subscription(subscription)
+            self.initial_inputs.clear()
+            self.imu_cache.clear()
+            self.mag_cache.clear()
         self.state, self.reason = state, reason
         # 同じ状態を毎IMU sampleでpublishするとbagとDDSの負荷が増える。
         # 状態変化時と1 Hz timerの両方で表示の鮮度を維持する。
@@ -196,6 +210,9 @@ class HeadingInitializerNode(Node):
         q = quaternion_from_rpy(roll, pitch, wrap_pi(yaw+self.p['yaw_correction_radians']))
         output.orientation.x, output.orientation.y, output.orientation.z, output.orientation.w = q
         self.legacy_imu_pub.publish(output)
+        if self.state == 'READY':
+            # 補正済みIMUの発行後は、磁気との時刻照合を省く。
+            return
         self.last_imu = (msg, now)
         self.imu_cache[stamp_key(msg)] = msg
         self.pair(stamp_key(msg))
