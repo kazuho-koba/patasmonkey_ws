@@ -40,6 +40,7 @@ def main(args=None):
     try:
         preview = PreviewNode(shared_buffer=receiver.buffer)
         manager = ExecutionManager(shared_buffer=receiver.buffer, assessment_node=receiver)
+        manager.share_pose_with(preview)
         thread.start()
         executor.add_node(preview)
         executor.add_node(manager)

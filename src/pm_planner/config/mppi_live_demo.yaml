@@ -10,7 +10,7 @@
     vehicle_length_m: 0.65  # 視認用の概形。実車の正確な長さではない。
     vehicle_width_m: 0.45
     dt: 0.1
-    batch_size: 384
+    batch_size: 256
     steps: 25
     iterations: 2
     target_speed: 1.0

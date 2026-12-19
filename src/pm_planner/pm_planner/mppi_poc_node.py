@@ -24,7 +24,7 @@ class MppiPocNode(Node):
         super().__init__('mppi_poc',namespace='/pm/planner',parameter_overrides=parameter_overrides)
         defaults=dict(path_topic='/pm/planner/preview/reference_path',odom_topic='/odometry/global',
             base_frame='base_link',vehicle_config=get_package_share_directory('pm_config')+'/config/vehicle_control.yaml',
-            pose_timeout_sec=0.5,rate_hz=10.,batch_size=384,steps=25,iterations=2,seed=42,
+            pose_timeout_sec=0.5,rate_hz=10.,batch_size=256,steps=25,iterations=2,seed=42,
             temperature=.4,sigma_v=.22,sigma_w=.65,target_speed=1.,lookahead_m=.05,
             path_cost_weight=4.,heading_cost_weight=.2,speed_cost_weight=.5,yaw_cost_weight=.015,terminal_cost_weight=5.,
             max_projection_advance=.35,max_path_error=1.,goal_radius=.10,yaw_response_gain=1.0,

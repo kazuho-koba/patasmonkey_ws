@@ -16,7 +16,7 @@ class NoValidTrajectoryError(ValueError):
 @dataclass(frozen=True)
 class MppiConfig:
     """負荷と予測範囲を調整するPoC設定。乱数seedは再現可能性のため明示する。"""
-    batch_size: int = 384
+    batch_size: int = 256
     steps: int = 25
     dt: float = 0.1
     iterations: int = 2

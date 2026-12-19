@@ -69,7 +69,7 @@ Python／NumPyの試験nodeです。発行するのは`/pm/planner/mppi_poc/debu
 `config/mppi_poc.yaml`で`rate_hz`、候補数`batch_size`、予測step数`steps`、
 反復数`iterations`、乱数seed、速度・角速度のばらつき、lookahead等を設定します。
 参照点距離・方位・速度・yaw速度・末端距離のcost重みも同じYAMLで調整できます。
-ROS launchの既定は10 Hz、384候補、25 step、2反復、target_speed 1.0 m/sです。
+ROS launchの既定値は、制御周波数が10 Hz、候補軌道数が256本、予測ステップ数が25、反復回数が2、目標速度が1.0 m/sです。
 `use_reference_speed_profile: true`では曲率とyaw制約に応じた参照速度をPath更新時に
 計算します。カーブ手前・終点へ向けて減速し、直線へ戻った後も前後加速度を
 守れる速度推移で先の参照点を選びます。速度costも同じ時刻の参照速度に合わせます。

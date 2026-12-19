@@ -76,7 +76,7 @@ def simulate(name, points, output, config, max_steps=1200, sim_yaw_response_gain
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',required=True)
-    parser.add_argument('--batch-size',type=int,default=384);parser.add_argument('--steps',type=int,default=25)
+    parser.add_argument('--batch-size',type=int,default=256);parser.add_argument('--steps',type=int,default=25)
     args=parser.parse_args();output=Path(args.output)
     if output.exists():raise SystemExit('出力先は未作成のdirectoryを指定してください')
     config=MppiConfig(batch_size=args.batch_size,steps=args.steps)

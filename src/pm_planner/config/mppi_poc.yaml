@@ -6,7 +6,7 @@
     base_frame: base_link
     pose_timeout_sec: 0.5
     rate_hz: 10.0
-    batch_size: 384
+    batch_size: 256
     steps: 25
     iterations: 2
     seed: 42

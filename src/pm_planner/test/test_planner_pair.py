@@ -18,6 +18,9 @@ def test_shared_map_odom_history():
         manager = ExecutionManager(shared_buffer=receiver.buffer)
         nodes.append(manager)
         assert manager.tf_buffer is preview.buffer is receiver.buffer
+        manager.share_pose_with(preview)
+        assert preview.pose_subscription is not None
+        assert manager._preview_pose is None
         topics = [sub.topic_name for node in nodes for sub in node.subscriptions]
         assert topics.count('/pm/planner/map_odom_tf') == 1
         assert not any(name.endswith(('/tf', '/tf_static')) for name in topics)
@@ -63,4 +66,32 @@ def test_map_handoff():
     finally:
         manager.destroy_node()
         receiver.destroy_node()
+        rclpy.shutdown()
+
+
+def test_shared_pose_dispatch():
+    """同じ自己位置を実行管理、プレビューの順に渡す。"""
+    from nav_msgs.msg import Odometry
+
+    rclpy.init(args=['--ros-args', '-p', 'pose_topic:=/odometry/global'])
+    nodes = []
+    try:
+        receiver = PlannerTransforms()
+        nodes.append(receiver)
+        preview = PreviewNode(shared_buffer=receiver.buffer)
+        nodes.append(preview)
+        manager = ExecutionManager(shared_buffer=receiver.buffer)
+        nodes.append(manager)
+        calls = []
+        manager.on_pose = lambda msg: calls.append(('実行管理', msg))
+        preview.on_pose = lambda msg: calls.append(('プレビュー', msg))
+        manager.share_pose_with(preview)
+        assert preview.pose_subscription is None
+        message = Odometry()
+        manager._dispatch_pose(message)
+        assert calls == [('実行管理', message), ('プレビュー', message)]
+
+    finally:
+        for node in reversed(nodes):
+            node.destroy_node()
         rclpy.shutdown()

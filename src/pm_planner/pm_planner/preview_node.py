@@ -85,7 +85,8 @@ class PreviewNode(Node):
         self.status_pub=self.create_publisher(String,'~/status',10)
         if self.p['managed_mission_enabled']:
             self.create_subscription(String, '/pm/planner/execution_manager/mission', self.on_managed_mission, latched)
-        self.create_subscription(Odometry,self.p['pose_topic'],self.on_pose,qos_profile_sensor_data)
+        self.pose_subscription = self.create_subscription(
+            Odometry, self.p['pose_topic'], self.on_pose, qos_profile_sensor_data)
         self.create_subscription(Odometry,self.p['navsat_odom_topic'],self.on_gps,qos_profile_sensor_data)
         self.create_subscription(NavSatFix,self.p['gnss_topic'],self.on_fix,qos_profile_sensor_data)
         self.client=self.create_client(FromLL,self.p['navsat_service'])

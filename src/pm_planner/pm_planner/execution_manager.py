@@ -98,7 +98,9 @@ class ExecutionManager(Node):
         self.create_subscription(String,'/pm/planner/preview/reference',self.on_reference,latched)
         self.create_subscription(String,'/pm/planner/preview/status',self.on_preview,10)
         self.create_subscription(String,'/pm/vehicle/status',self.on_vehicle,10)
-        self.create_subscription(Odometry,self.p['pose_topic'],self.on_pose,qos_profile_sensor_data)
+        self._preview_pose = None
+        self.pose_subscription = self.create_subscription(
+            Odometry, self.p['pose_topic'], self._dispatch_pose, qos_profile_sensor_data)
         self.create_subscription(String,'/pm/planner/operator_heartbeat',self.on_operator,1)
         self.create_subscription(Twist,'/cmd_vel_joy',self.on_joy,10)
         self.create_subscription(Bool,'/emergency_stop',self.on_emergency,10)
@@ -282,6 +284,23 @@ class ExecutionManager(Node):
     def on_emergency(self,message):
         self.emergency=bool(message.data)
         if message.data:self.halt('緊急停止')
+
+    def share_pose_with(self, preview):
+        """同一実行スレッドで、リマップ後の購読先が一致する場合だけ自己位置を共有する。"""
+        # 両者ともOdometryとセンサ用QoSを使用する。通信開始前に重複購読を解消し、
+        # 個別に起動した場合や、異なる自己位置を指定した場合は独立して購読する。
+        sub = preview.pose_subscription
+        if sub is not None and self.pose_subscription.topic_name == sub.topic_name:
+            if preview.destroy_subscription(sub):
+                preview.pose_subscription = None
+                self._preview_pose = preview.on_pose
+
+    def _dispatch_pose(self, message):
+        # 実行管理の鮮度・共分散・急変の検査を先に行う。プレビューは同じ入力を
+        # 読み取り専用で受け取り、独自の座標変換と進捗判定を維持する。
+        self.on_pose(message)
+        if self._preview_pose is not None:
+            self._preview_pose(message)
 
     def on_pose(self,message):
         """Pathと同一frameの新しいposeを受ける。暗黙のlatest TFは使わない。"""
