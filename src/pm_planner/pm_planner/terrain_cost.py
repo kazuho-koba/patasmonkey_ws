@@ -4,8 +4,17 @@
 膨張はmap受信時だけ実施し、候補の評価時は配列参照だけにする。
 """
 import math
+from functools import lru_cache
 import numpy as np
 import cv2
+
+
+@lru_cache(maxsize=100)
+def _fractions(pieces):
+    """分割数が同じ区間では補間係数を共有する。呼び出し側での変更は禁止する。"""
+    values = np.linspace(0., 1., pieces + 1)
+    values.flags.writeable = False
+    return values
 
 
 class TerrainCost:
@@ -39,37 +48,74 @@ class TerrainCost:
         free=np.pad(expanded<100,1,constant_values=False)
         self.clearance_grid=np.maximum(0.,cv2.distanceTransform(free.astype(np.uint8),cv2.DIST_L2,cv2.DIST_MASK_PRECISE)[1:-1,1:-1]*resolution-resolution)
 
-    def sample(self,x,y):
-        """Path座標の点群をgridへ変換し、footprint内最大hazardを返す。"""
-        x=np.asarray(x);y=np.asarray(y);dx=x-self.origin[0];dy=y-self.origin[1]
-        c=math.cos(self.origin[2]);s=math.sin(self.origin[2])
-        ix=np.floor((c*dx+s*dy)/self.res).astype(np.int64)
-        iy=np.floor((-s*dx+c*dy)/self.res).astype(np.int64)
-        inside=(ix>=0)&(ix<self.width)&(iy>=0)&(iy<self.height)
-        return np.where(inside,self.grid[np.clip(iy,0,self.height-1),np.clip(ix,0,self.width-1)],100)
+        self._cos = math.cos(origin[2])
+        self._sin = math.sin(origin[2])
 
-    def clearance_risk(self,x,y,preferred_m):
-        """必須膨張の外側で追加確保したい距離に対する不足率[0,1]。
+    def _indices(self, x, y):
+        """経路座標を地図の行・列に変換し、地図内の点を区別する。"""
+        dx = np.asarray(x) - self.origin[0]
+        dy = np.asarray(y) - self.origin[1]
+        c, s = self._cos, self._sin
+        ix = np.floor((c*dx+s*dy)/self.res).astype(np.int64)
+        iy = np.floor((-s*dx+c*dy)/self.res).astype(np.int64)
+        inside = (ix >= 0) & (ix < self.width) & (iy >= 0) & (iy < self.height)
+        # 範囲外の点は配列参照時だけ原点に置き換え、判定には必ずマスクを使う。
+        return np.where(inside, iy, 0), np.where(inside, ix, 0), inside
 
-        0は希望余裕以上、1は禁止領域の境界。map外は1とする。
-        セル中心間距離から1セル分を差し引き、離散化を保守的に扱う。
-        """
-        if preferred_m<=0:return np.zeros_like(np.asarray(x),dtype=float)
-        dx=np.asarray(x)-self.origin[0];dy=np.asarray(y)-self.origin[1]
-        c=math.cos(self.origin[2]);s=math.sin(self.origin[2])
-        ix=np.floor((c*dx+s*dy)/self.res).astype(np.int64)
-        iy=np.floor((-s*dx+c*dy)/self.res).astype(np.int64)
-        inside=(ix>=0)&(ix<self.width)&(iy>=0)&(iy<self.height)
-        distance=self.clearance_grid[np.clip(iy,0,self.height-1),np.clip(ix,0,self.width-1)]
-        return np.where(inside,np.clip(1.-distance/preferred_m,0.,1.),1.)
+    def sample(self, x, y):
+        """車体の占有範囲内で最大の地形コストを返す。地図外は通行不可とする。"""
+        row, col, inside = self._indices(x, y)
+        return np.where(inside, self.grid[row, col], 100)
 
-    def segment(self,x0,y0,x1,y1):
-        """制御step間も最大半セル間隔で検査し、障害物セルの飛び越しを防ぐ。"""
-        distance=float(np.max(np.hypot(np.asarray(x1)-x0,np.asarray(y1)-y0)))
-        pieces=max(1,int(math.ceil(distance/(self.res*.5))))
-        if pieces>100:raise ValueError('hazard検査のstep間隔が大きすぎます')
-        cost=np.zeros_like(np.asarray(x1),dtype=float)
-        for t in np.linspace(0.,1.,pieces+1):
-            cost=np.maximum(cost,self.sample(np.asarray(x0)+(np.asarray(x1)-x0)*t,
-                                             np.asarray(y0)+(np.asarray(y1)-y0)*t))
-        return cost
+    def _risk(self, row, col, inside, preferred_m):
+        # 距離変換後の値は非負なので、不足率の上限は常に1。
+        distance = self.clearance_grid[row, col]
+        return np.where(inside, np.maximum(1. - distance / preferred_m, 0.), 1.)
+
+    def clearance_risk(self, x, y, preferred_m):
+        """希望する離隔距離に対する不足率。希望距離以上は0、地図外は1。"""
+        if preferred_m <= 0:
+            return np.zeros_like(np.asarray(x), dtype=float)
+        # 採用軌道の再検査では1点ずつ調べるため、配列の生成を避ける。
+        if type(x) is float and type(y) is float and math.isfinite(x) and math.isfinite(y):
+            dx, dy = x-self.origin[0], y-self.origin[1]
+            ix = math.floor((self._cos*dx+self._sin*dy)/self.res)
+            iy = math.floor((-self._sin*dx+self._cos*dy)/self.res)
+            if not (0 <= ix < self.width and 0 <= iy < self.height):
+                return 1.
+            return max(0., 1. - float(self.clearance_grid[iy, ix])/preferred_m)
+        return self._risk(*self._indices(x, y), preferred_m)
+
+    def segment(self, x0, y0, x1, y1):
+        """隣り合う予測点の間を最大半セル間隔で検査し、最大コストを返す。"""
+        return self.segment_and_risk(x0, y0, x1, y1, None)[0]
+
+    def segment_and_risk(self, x0, y0, x1, y1, preferred_m):
+        """全候補の区間をまとめて検査し、終点のセル番号を離隔評価にも使う。"""
+        x0, y0 = np.asarray(x0), np.asarray(y0)
+        dx, dy = np.asarray(x1) - x0, np.asarray(y1) - y0
+        distance = float(np.max(np.hypot(dx, dy)))
+        pieces = max(1, int(math.ceil(distance / (self.res * .5))))
+        if pieces > 100:
+            raise ValueError('hazard検査のstep間隔が大きすぎます')
+        # 先頭の軸を区間内の標本点とする。細かい地図でも一時配列が膨らまないよう、
+        # 一度に処理する標本点数を制限し、候補ごとに最大値を引き継ぐ。
+        fractions = _fractions(pieces)
+        shape = np.broadcast(dx, dy).shape
+        batch = max(1, 16384 // max(1, np.broadcast(dx, dy).size))
+        cost = np.zeros(shape, dtype=float)
+        for start in range(0, pieces + 1, batch):
+            t = fractions[start:start + batch].reshape((-1,) + (1,) * len(shape))
+            x, y = x0 + dx * t, y0 + dy * t
+            row, col, inside = self._indices(x, y)
+            values = np.where(inside, self.grid[row, col], 100)
+            np.maximum(cost, values.max(axis=0), out=cost)
+        if preferred_m is None:
+            return cost, None
+        if preferred_m <= 0:
+            return cost, np.zeros_like(cost)
+        # 浮動小数点の丸めで補間終点と予測点がセル境界を挟む場合がある。
+        # この場合だけ、離隔は元の予測点で再計算して従来の判定を保つ。
+        if not (np.array_equal(x[-1], x1) and np.array_equal(y[-1], y1)):
+            return cost, self.clearance_risk(x1, y1, preferred_m)
+        return cost, self._risk(row[-1], col[-1], inside[-1], preferred_m)

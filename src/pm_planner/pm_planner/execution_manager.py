@@ -1,4 +1,5 @@
 """受領mission・MPPI・車両許可を接続する実行管理。起動時は必ず無効。"""
+from collections import deque
 from dataclasses import asdict
 import hashlib
 import json
@@ -32,7 +33,7 @@ class ExecutionManager(Node):
     手動介入・停止・期限切れはラッチし、復旧しただけでは再開しない。
     SetBoolの非同期応答と実車statusの両方を確認してから出力を許可する。
     """
-    def __init__(self,parameter_overrides=None,*,shared_buffer=None):
+    def __init__(self,parameter_overrides=None,*,shared_buffer=None,assessment_node=None):
         # FoxyのTransformListenerは相対名tf/tf_staticで購読する。
         # plannerのnamespaceへ閉じ込めず、車両全体のTFを購読する。
         super().__init__('execution_manager',namespace='/pm/planner',parameter_overrides=parameter_overrides,
@@ -84,7 +85,13 @@ class ExecutionManager(Node):
         self.emergency=False
         self.pose_fault='';self.pose_history=None
         latched=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)
-        self.create_subscription(TerrainAssessment,self.p['perception_costmap_topic'],self.on_assessment,1)
+        topic = self.p['perception_costmap_topic']
+        self._pending_maps = deque(maxlen=1)
+        if assessment_node is None:
+            self.create_subscription(TerrainAssessment, topic, self.on_assessment, 1)
+        else:
+            # 受信側はメッセージを保存するだけにし、TFの登録を地図変換で待たせない。
+            assessment_node.create_subscription(TerrainAssessment, topic, self._receive_map, 1)
         if self.p['allow_legacy_full_hazard']:
             self.create_subscription(OccupancyGrid,self.p['terrain_topic'],self.on_terrain,1)
         self.create_subscription(String,'/pm/mission/accepted',self.on_mission,latched)
@@ -104,7 +111,7 @@ class ExecutionManager(Node):
         self.create_service(SetPlannerMode,'~/set_perception_mode',self.set_perception_mode)
         self.create_service(Trigger,'~/start',self.start)
         self.create_service(Trigger,'~/stop',self.stop)
-        self.control_timer=self.create_timer(1./self.p['controller_rate_hz'],self.tick,clock=Clock(clock_type=ClockType.STEADY_TIME))
+        self.control_timer=self.create_timer(1./self.p['controller_rate_hz'],self._control_cycle,clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def on_mission(self,message):
         """新しい受領・再起動通知では旧速度を無効化し、hashを再検証する。"""
@@ -185,6 +192,25 @@ class ExecutionManager(Node):
         response.success=True;response.mode=self.perception_mode
         response.message='認識modeを'+self.perception_mode+'に設定しました。走行開始は別操作です'
         self.publish_status();return response
+
+    def _receive_map(self, message):
+        """購読履歴と同じく最新の1件だけを、受信時の単調時計とともに渡す。"""
+        self._pending_maps.append((time.monotonic(), message))
+
+    def _control_cycle(self):
+        # dequeのappendとpopleftはスレッド間で安全に使える。地図と走行状態の
+        # 更新は制御側に限定し、計算後も計算に使った地図の期限を検査する。
+        try:
+            received, message = self._pending_maps.popleft()
+        except IndexError:
+            pass
+        else:
+            previous = self.terrain
+            self.on_assessment(message)
+            if self.terrain is not None and self.terrain is not previous:
+                # 取り込み待ちの時間も有効期限に含める。重複受信では延長しない。
+                self.terrain_received = received
+        self.tick()
 
     def on_assessment(self,message):
         """同時刻の独立channelを選択。未知の片側を総合hazardの0で隠さない。"""

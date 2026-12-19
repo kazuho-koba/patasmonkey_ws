@@ -84,31 +84,66 @@ class IndependentObstacles:
         points=np.asarray(points,dtype=float);camera=np.asarray(camera,dtype=float)
         if points.ndim!=2 or points.shape[1]!=3 or not np.isfinite(camera).all():
             raise ValueError('有限のcameraとNx3点が必要')
-        points=points[np.isfinite(points).all(axis=1)]
+        # 変換した全点が有限なら、行ごとのマスク作成と全点のコピーを省く。
+        finite = np.isfinite(points)
+        if not finite.all():
+            points = points[finite.all(axis=1)]
         origin,retained=self.retention_window(center,yaw)
         # rolling領域外は破棄する。時間経過だけでは危険を解除しない。
         self.cells={k:v for k,v in self.cells.items() if
                     origin[0]<=k[0]<origin[0]+self.width and origin[1]<=k[1]<origin[1]+self.height
                     and retained[k[1]-origin[1],k[0]-origin[0]]}
-        ids=np.floor(points[:,:2]/self.res).astype(int)-origin
-        inside=(ids[:,0]>=0)&(ids[:,0]<self.width)&(ids[:,1]>=0)&(ids[:,1]<self.height)
-        # 画素単位でなくセル中心で採否を統一し、保存済みセルと新観測の境界を揃える。
-        indices=np.flatnonzero(inside)
-        inside[indices]=retained[ids[indices,1],ids[indices,0]]
-        q=points[inside];ids=ids[inside];slots=ids[:,1]*self.width+ids[:,0]
+        # XYを別々に処理し、点ごとに2列の中間配列を作るコストを避ける。
+        ix = np.floor(points[:, 0]/self.res).astype(int) - origin[0]
+        iy = np.floor(points[:, 1]/self.res).astype(int) - origin[1]
+        inside = (ix >= 0) & (ix < self.width) & (iy >= 0) & (iy < self.height)
+        if inside.all():
+            inside = retained[iy, ix]
+        else:
+            inside[inside] = retained[iy[inside], ix[inside]]
+        if inside.all():
+            q = points
+        else:
+            q, ix, iy = points[inside], ix[inside], iy[inside]
+        slots = iy*self.width + ix
         total=self.width*self.height
         low=np.full(total,np.inf);high=np.full(total,-np.inf)
-        np.minimum.at(low,slots,q[:,2]);np.maximum.at(high,slots,q[:,2])
+        # 同じセルの点を連続させて、最小値・最大値・残差の最大値を一括で求める。
+        # 安定ソートによりセル内の点の順序を保ち、空の画像では集約を省く。
+        order = np.argsort(slots, kind='stable')
+        sorted_slots = slots[order]
+        starts = np.flatnonzero(np.r_[True, np.diff(sorted_slots) != 0]) if len(slots) else np.empty(0, dtype=int)
+        occupied = sorted_slots[starts]
+        heights = q[order, 2]
+        low[occupied] = np.minimum.reduceat(heights, starts)
+        high[occupied] = np.maximum.reduceat(heights, starts)
         count=np.bincount(slots,minlength=total);low[count==0]=np.nan
         shape=(self.height,self.width);z=low.reshape(shape)
-        f=compute_terrain_features(z,np.where(np.isfinite(z),0.,np.nan),self.res,3.,1,5,
-                                  slope,rough,step,heading_yaw=yaw,step_min_side_neighbors=2,
-                                  include_diagnostics=True)
+        # 現画像で観測したセルを囲む矩形内だけで局所平面を計算する。
+        # 矩形外の高さは全て未観測で、3×3の近傍集計には寄与しない。
+        rows, cols = np.nonzero(count.reshape(shape))
+        if rows.size:
+            region = np.s_[rows.min():rows.max()+1, cols.min():cols.max()+1]
+        else:
+            # 欠測の画像でも解除窓を進めるため、更新処理は続行する。
+            region = np.s_[:1, :1]
+        local = z[region]
+        features = compute_terrain_features(
+            local, np.where(np.isfinite(local), 0., np.nan), self.res, 3., 1, 5,
+            slope, rough, step, heading_yaw=yaw, step_min_side_neighbors=2,
+            include_diagnostics=True)
+        f = {}
+        for name in ('plane_a', 'plane_b', 'plane_c', 'slope_deg', 'roughness', 'step_height'):
+            f[name] = np.full(shape, np.nan, dtype=features[name].dtype)
+            f[name][region] = features[name]
         # 点ごとのXYで平面高さを評価。急斜面だから高点情報を捨てるgateは加えない。
         a=f['plane_a'].ravel();b=f['plane_b'].ravel();c=f['plane_c'].ravel()
-        xy=self.origin+(ids+.5)*self.res
-        residual=q[:,2]-(a[slots]*(q[:,0]-xy[:,0])+b[slots]*(q[:,1]-xy[:,1])+c[slots])
-        maximum=np.full(total,-np.inf);np.maximum.at(maximum,slots,residual)
+        # 同じセルに入った点は中心座標を共有する。残差は各点のXYで評価する。
+        center_x = self.origin[0] + (np.arange(self.width) + .5)*self.res
+        center_y = self.origin[1] + (np.arange(self.height) + .5)*self.res
+        residual = q[:,2] - (a[slots]*(q[:,0]-center_x[ix])
+                             + b[slots]*(q[:,1]-center_y[iy]) + c[slots])
+        maximum=np.full(total,-np.inf);maximum[occupied] = np.maximum.reduceat(residual[order], starts)
         # 平面不成立時にもraw幅による危険を保持する。raw幅だけでfreeにはしない。
         danger=(maximum>=self.limit)|((high-low)>=self.limit)
         # 3指標の閾値判定とコスト化は画像内の観測セルをまとめて計算する。

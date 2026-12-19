@@ -139,7 +139,7 @@ class MppiPoc:
             accel=c.max_yaw_accel*c.min_radius
             for _ in range(c.steps):
                 desired=float(np.interp(q,self.s,self.reference_speed))
-                ref_v=float(np.clip(desired,max(0.,ref_v-accel*c.dt),ref_v+accel*c.dt))
+                ref_v=min(max(desired, max(0., ref_v-accel*c.dt)), ref_v+accel*c.dt)
                 q=min(self.s[-1],q+ref_v*c.dt)
                 targets.append(min(self.s[-1],q+c.lookahead_m));speeds.append(ref_v)
             target_s=np.array(targets);target_speed=np.array(speeds)
@@ -160,6 +160,9 @@ class MppiPoc:
         directions=self.path[indices+1]-self.path[indices]
         target_yaw=np.arctan2(directions[:,1],directions[:,0])
         controls=None;cost=None
+        segment_and_risk = getattr(environment, "segment_and_risk", None)
+        dv = c.max_yaw_accel*c.min_radius*c.dt
+        dw = c.max_yaw_accel*c.dt
         candidate_trace=None
         for iteration in range(c.iterations):
             noise=self.rng.normal(size=(c.batch_size,c.steps,2))
@@ -178,15 +181,19 @@ class MppiPoc:
                 # 境界への接近で上限が急変しても速度を瞬時に飛ばさない。
                 speed_cap=c.max_speed
                 if environment is not None:
-                    risk=environment.clearance_risk(x,y,c.clearance_distance_m)
+                    # 前の区間の終点が今回の始点。各反復の初回だけ始点を評価する。
+                    if k==0:
+                        risk=environment.clearance_risk(x,y,c.clearance_distance_m)
                     slow=min(c.clearance_min_speed_mps,c.target_speed)
                     speed_cap=np.minimum(c.max_speed,c.target_speed-(c.target_speed-slow)*risk)
-                v=np.clip(controls[:,k,0],np.maximum(0.,v-c.max_yaw_accel*c.min_radius*c.dt),
-                          np.maximum(np.maximum(0.,v-c.max_yaw_accel*c.min_radius*c.dt),np.minimum(speed_cap,v+c.max_yaw_accel*c.min_radius*c.dt)))
-                w=np.clip(controls[:,k,1],w-c.max_yaw_accel*c.dt,w+c.max_yaw_accel*c.dt)
-                # 両制約が両立しない減速時は、vehicle interface同様に半径・停止を優先する。
-                # この場合yawの変化量が加速度上限を超え得るため、滑らかな走行軌道ではない。
-                w=np.clip(w,-np.minimum(c.max_yaw_rate,v/c.min_radius),np.minimum(c.max_yaw_rate,v/c.min_radius))
+                # 速度の下限を一度だけ求め、離隔不足でも減速限界を守る。
+                lower = np.maximum(0., v-dv)
+                upper = np.maximum(lower, np.minimum(speed_cap, v+dv))
+                v = np.minimum(np.maximum(controls[:,k,0], lower), upper)
+                # 角加速度で制限した後、最小旋回半径の制約を優先する。
+                w = np.minimum(np.maximum(controls[:,k,1], w-dw), w+dw)
+                limit = np.minimum(c.max_yaw_rate, v/c.min_radius)
+                w = np.minimum(np.maximum(w, -limit), limit)
                 controls[:,k,0]=v;controls[:,k,1]=w
                 # 指令制約は従来どおり適用し、車体の予測旋回だけ係数を掛ける。
                 old_x=x;old_y=y
@@ -209,10 +216,14 @@ class MppiPoc:
                 else:cost+=c.path_cost_weight*(dx*dx+dy*dy)
                 cost+=c.heading_cost_weight*delta_yaw**2
                 if environment is not None:
-                    terrain=environment.segment(old_x,old_y,x,y)
+                    if segment_and_risk is None:
+                        # 従来の二つのメソッドだけを持つ環境モデルにも対応する。
+                        terrain=environment.segment(old_x,old_y,x,y)
+                        risk=environment.clearance_risk(x,y,c.clearance_distance_m)
+                    else:
+                        terrain,risk=segment_and_risk(old_x,old_y,x,y,c.clearance_distance_m)
                     valid&=terrain<100
                     cost+=c.terrain_cost_weight*(terrain/100.)**2
-                    risk=environment.clearance_risk(x,y,c.clearance_distance_m)
                     cost+=c.clearance_cost_weight*risk*risk
                 cost+=c.speed_cost_weight*(v-target_speed[k])**2+c.yaw_cost_weight*w*w
             if c.tracking_mode=='point' or required_active:
@@ -237,9 +248,13 @@ class MppiPoc:
                     risk=float(environment.clearance_risk(x,y,c.clearance_distance_m))
                     slow=min(c.clearance_min_speed_mps,c.target_speed)
                     speed_cap=min(c.max_speed,c.target_speed-(c.target_speed-slow)*risk)
-                v=float(np.clip(desired_v,max(0.,v-c.max_yaw_accel*c.min_radius*c.dt),max(max(0.,v-c.max_yaw_accel*c.min_radius*c.dt),min(speed_cap,v+c.max_yaw_accel*c.min_radius*c.dt))))
-                w=float(np.clip(desired_w,w-c.max_yaw_accel*c.dt,w+c.max_yaw_accel*c.dt))
-                w=float(np.clip(w,-min(c.max_yaw_rate,v/c.min_radius),min(c.max_yaw_rate,v/c.min_radius)))
+                # 採用軌道は1本なので、配列を作らず同じ順序で制限する。
+                lower = max(0., v-dv)
+                upper = max(lower, min(speed_cap, v+dv))
+                v = min(max(float(desired_v), lower), upper)
+                w = min(max(float(desired_w), w-dw), w+dw)
+                limit = min(c.max_yaw_rate, v/c.min_radius)
+                w = min(max(w, -limit), limit)
                 safe.append((v,w));yaw+=w*c.yaw_response_gain*c.dt;x+=v*math.cos(yaw)*c.dt;y+=v*math.sin(yaw)*c.dt;traj.append((x,y,yaw))
             if environment is None:break
             previous_xy=np.vstack((np.asarray(pose[:2]),np.asarray(traj)[:-1,:2]))

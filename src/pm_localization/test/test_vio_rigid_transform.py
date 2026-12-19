@@ -115,3 +115,22 @@ def test_zero_lever_preserves_covariance_eigenvalues_under_rotation():
     _, _, _, cov = fixtures()
     _, result, _ = transform_twist(np.zeros(6), cov, C, np.zeros(3))
     assert np.allclose(np.linalg.eigvalsh(result), np.linalg.eigvalsh(cov))
+
+
+@pytest.mark.parametrize('scale', [.99, 1.01])
+def test_validation_tolerance(scale):
+    """回転の非対角成分と、非ゼロの共分散で許容幅の内外を確認する."""
+    from pm_localization.vio_rigid_transform import _rotation, _covariance
+    rotation = np.eye(3)
+    rotation[0, 1] = scale * 1e-7
+    covariance = np.eye(6)
+    covariance[0, 1] = .1
+    covariance[1, 0] = .1 + scale * (1e-8 + 1e-5 * .1)
+    if scale < 1:
+        np.testing.assert_array_equal(_rotation(rotation), rotation)
+        np.testing.assert_array_equal(_covariance(covariance), (covariance + covariance.T)/2)
+    else:
+        with pytest.raises(ValueError):
+            _rotation(rotation)
+        with pytest.raises(ValueError):
+            _covariance(covariance)

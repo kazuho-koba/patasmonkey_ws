@@ -114,6 +114,13 @@ class PlannerMapper(DepthElevationMapper):
         response.success=True;response.message='mapを消去。次のdepthを待ちます'
         return response
 
+    def _update_grid(self, points_camera, points_map, stamp_ns, camera_tf,
+                     pixel_u, pixel_v, axial_depth):
+        """画像ごとに独立して評価するため、分散は計算せず変換済みの点を渡す。"""
+        grid = self.grid
+        return grid.model.update(points_map, grid.camera, grid.center, stamp_ns,
+                                 grid.yaw, *grid.limits)
+
     def process_frame(self,message,intrinsics,camera_tf,base_tf,*args,**kwargs):
         """TFは親が画像stampで取得済み。latestへの置換はしない。"""
         t=camera_tf.transform.translation;b=base_tf.transform.translation

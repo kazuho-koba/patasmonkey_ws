@@ -15,12 +15,17 @@ def skew(v):
     return np.array([[0., -z, y], [z, 0., -x], [-y, x, 0.]])
 
 
+# 比較対象は常に単位行列。従来の絶対許容差と相対許容差を要素別に展開する。
+_IDENTITY = np.eye(3)
+_ROTATION_TOLERANCE = 1e-7 + 1e-5 * _IDENTITY
+
+
 def _rotation(value):
     """軸反転・非正規行列を回転として黙認しない。"""
     r = np.asarray(value, dtype=float)
     if (r.shape != (3, 3) or not np.isfinite(r).all()
-            or not np.allclose(r.T @ r, np.eye(3), atol=1e-7)
-            or not np.isclose(np.linalg.det(r), 1., atol=1e-7)):
+            or not (np.abs(r.T @ r - _IDENTITY) <= _ROTATION_TOLERANCE).all()
+            or not abs(np.linalg.det(r) - 1.) <= 1e-7 + 1e-5):
         raise ValueError('正規直交・det=+1の回転が必要')
     return r
 
@@ -28,7 +33,8 @@ def _rotation(value):
 def _covariance(value):
     """ROSの36要素または6×6の共分散を検査する。負分散は補正せず拒否。"""
     p = np.asarray(value, dtype=float).reshape(6, 6)
-    if not np.isfinite(p).all() or not np.allclose(p, p.T, atol=1e-8):
+    # 有限性は別に検査する。両方向の差を比較し、対称性の許容幅を変えない。
+    if not np.isfinite(p).all() or not (np.abs(p-p.T) <= 1e-8 + 1e-5*np.abs(p.T)).all():
         raise ValueError('共分散は有限・対称であることが必要')
     p = (p + p.T) / 2
     smallest = np.linalg.eigvalsh(p).min()

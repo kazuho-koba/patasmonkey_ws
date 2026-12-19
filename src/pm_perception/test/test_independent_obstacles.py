@@ -130,3 +130,16 @@ def test_component_costs_distinguish_valid_slope_from_unavailable_step():
     assert layers[2][iy,ix] == -1
     assert all(values[0,0] == -1 for values in layers.values())
     assert model.costs()[1][iy,ix] == -1
+
+
+def test_sparse_column_and_outside_points():
+    """観測範囲が1列でも高さの幅で障害物を検出し、欠測時も解除窓を進める。"""
+    model = IndependentObstacles(size=2., window=3)
+    points = np.array([[.05, .05, .2], [.05, .15, 0.], [.05, .05, 0.],
+                       [np.nan, 0., 0.], [1., 0., 0.], [-1.1, 0., 0.]])
+    assert model.update(points, [0., 0., .4], [0., 0.], 1) == 2
+    assert model.cells[(0, 0)]['obstacle'] == 100
+    assert model.cells[(0, 0)]['terrain'] == -1
+    for stamp in (2, 3, 4):
+        model.update(points[3:], [0., 0., .4], [0., 0.], stamp)
+    assert model.cells[(0, 0)]['obstacle'] == -1

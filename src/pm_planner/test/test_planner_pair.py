@@ -36,3 +36,31 @@ def test_shared_map_odom_history():
         for node in reversed(nodes):
             node.destroy_node()
         rclpy.shutdown()
+
+
+def test_map_handoff():
+    """計算中に届いた地図のうち最後の1件を、次の制御開始前に取り込む。"""
+    rclpy.init(args=[])
+    receiver = PlannerTransforms()
+    manager = ExecutionManager(shared_buffer=receiver.buffer, assessment_node=receiver)
+    try:
+        events = []
+        def install(message):
+            events.append(message)
+            manager.terrain = message
+        manager.on_assessment = install
+        manager.tick = lambda: events.append('制御')
+        manager._receive_map(object())
+        latest = object()
+        manager._receive_map(latest)
+        received = manager._pending_maps[0][0]
+        assert manager.terrain is None
+        manager._control_cycle()
+        manager._receive_map(latest)
+        manager._control_cycle()
+        assert events == [latest, '制御', latest, '制御']
+        assert manager.terrain_received == received
+    finally:
+        manager.destroy_node()
+        receiver.destroy_node()
+        rclpy.shutdown()

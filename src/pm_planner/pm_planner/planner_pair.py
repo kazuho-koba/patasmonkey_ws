@@ -37,10 +37,10 @@ def main(args=None):
     tf_executor.add_node(receiver)
     thread = threading.Thread(target=tf_executor.spin, name='planner_tf')
     preview = manager = None
-    thread.start()
     try:
         preview = PreviewNode(shared_buffer=receiver.buffer)
-        manager = ExecutionManager(shared_buffer=receiver.buffer)
+        manager = ExecutionManager(shared_buffer=receiver.buffer, assessment_node=receiver)
+        thread.start()
         executor.add_node(preview)
         executor.add_node(manager)
         executor.spin()
@@ -54,7 +54,8 @@ def main(args=None):
             manager.request_permission(force=True)
         executor.shutdown()
         tf_executor.shutdown()
-        thread.join()
+        if thread.is_alive():
+            thread.join()
         for node in (manager, preview, receiver):
             if node is not None:
                 node.destroy_node()

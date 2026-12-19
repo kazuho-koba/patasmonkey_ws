@@ -116,3 +116,29 @@ def test_clearance_weight_prefers_wider_route():
         result=solver.step((0.,0.,0.),(.2,0.),environment=env)
         lateral.append(result['trajectory'][-1,1])
     assert lateral[1]<lateral[0]-.1
+
+
+def test_segment_batch_matches_separate_samples():
+    """複数バッチにまたがる長い区間で、途中の障害物と終点の離隔を別々に照合する。"""
+    env = grid(True)
+    x0 = np.zeros(384)
+    y = np.linspace(-3.1, 3.1, len(x0))
+    x1 = np.full_like(x0, 2.)
+    cost, risk = env.segment_and_risk(x0, y, x1, y, .6)
+    reference = np.maximum.reduce([env.sample(x1*t, y) for t in np.linspace(0., 1., 81)])
+    np.testing.assert_array_equal(cost, reference)
+    np.testing.assert_array_equal(risk, env.clearance_risk(x1, y, .6))
+    with pytest.raises(ValueError):
+        env.segment(x0, y, x1*2, y)
+
+
+def test_scalar_clearance_matches_rotated_grid():
+    """採用軌道の1点評価と候補群の評価で、地図の境界と離隔距離をそろえる。"""
+    raw = np.zeros((32, 32), dtype=int)
+    raw[18, 12] = 100
+    env = TerrainCost(raw.ravel(), 32, 32, .1, (-1., -2., .37), .2)
+    x = np.linspace(-3., 3., 121)
+    y = np.zeros_like(x)
+    expected = env.clearance_risk(x, y, .6)
+    actual = [env.clearance_risk(float(u), float(v), .6) for u, v in zip(x, y)]
+    np.testing.assert_allclose(actual, expected, atol=1e-7)

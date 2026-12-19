@@ -795,6 +795,33 @@ class DepthElevationMapper(Node):
                                None if fusion_start_ns is None else
                                (fusion_start_ns/1e9-arrival)*1000.0)
 
+    def _update_grid(self, points_camera, points_map, stamp_ns, camera_tf,
+                     pixel_u, pixel_v, axial_depth):
+        """時間融合する地図では、距離に応じた分散と地面の基準高さを求める。"""
+        # OAKのaxial depthをEuclidean optical-frame rangeへ変換する。単純な`a+b*r^2`
+        # modelは意図的に保守的である。遠方sampleがcellを支配しないようにするもので、
+        # 校正済みOAK-D noise modelを主張するものではない。
+        ranges = np.linalg.norm(points_camera, axis=1)
+        point_variance = (
+            self.measurement_variance
+            + self.depth_variance_per_meter_sq * ranges * ranges
+        )
+        # `camera_z - nominal height`は、この画像stampにおける水平groundの期待odom zで
+        # ある。これを差し引くと、元のodom-z mapを変更せずにlocal-height layerを作れる。
+        relative_offset = (
+            self.nominal_camera_height_above_ground
+            - camera_tf.transform.translation.z
+        )
+        return self.grid.fuse_points(
+            points_map[:, 0], points_map[:, 1], points_map[:, 2], stamp_ns,
+            self.ground_merge_threshold, self.obstacle_min_height,
+            point_variance, relative_offset, self.observation_decay_time,
+            pixel_u=pixel_u if self.forensic_enabled else None,
+            pixel_v=pixel_v if self.forensic_enabled else None,
+            axial_depth=axial_depth if self.forensic_enabled else None,
+            source_pose=self.latest_base_pose if self.forensic_enabled else None,
+        )
+
     def process_frame(self, message, intrinsics, camera_tf, base_tf,
                       callback_start_ns=None, fusion_start_ns=None, queue_wait_ms=None):
         """1画像をback-projectし、そのstampでtransformしてcellへfusionする。"""
@@ -839,29 +866,11 @@ class DepthElevationMapper(Node):
         self.grid.recenter(translation.x, translation.y)
         if points_camera.size:
             points_map = transform_points(points_camera, camera_tf.transform)
-            # OAKのaxial depthをEuclidean optical-frame rangeへ変換する。単純な`a+b*r^2`
-            # modelは意図的に保守的である。遠方sampleがcellを支配しないようにするもので、
-            # 校正済みOAK-D noise modelを主張するものではない。
-            ranges = np.linalg.norm(points_camera, axis=1)
-            point_variance = (
-                self.measurement_variance
-                + self.depth_variance_per_meter_sq * ranges * ranges
-            )
-            # `camera_z - nominal height`は、この画像stampにおける水平groundの期待odom zで
-            # ある。これを差し引くと、元のodom-z mapを変更せずにlocal-height layerを作れる。
-            relative_offset = (
-                self.nominal_camera_height_above_ground
-                - camera_tf.transform.translation.z
-            )
-            observed_cells = self.grid.fuse_points(
-                points_map[:, 0], points_map[:, 1], points_map[:, 2], stamp_ns,
-                self.ground_merge_threshold, self.obstacle_min_height,
-                point_variance, relative_offset, self.observation_decay_time,
-                pixel_u=pixel_u if self.forensic_enabled else None,
-                pixel_v=pixel_v if self.forensic_enabled else None,
-                axial_depth=axial_depth if self.forensic_enabled else None,
-                source_pose=self.latest_base_pose if self.forensic_enabled else None,
-            )
+            observed_cells = self._update_grid(
+                points_camera, points_map, stamp_ns, camera_tf,
+                pixel_u if self.forensic_enabled else None,
+                pixel_v if self.forensic_enabled else None,
+                axial_depth if self.forensic_enabled else None)
             if self.forensic_frame_events:
                 self.write_forensic_frame_events(
                     stamp_ns, points_map, pixel_u, pixel_v, axial_depth,
