@@ -333,14 +333,24 @@ mainのcompletion.jsonは両方成功した場合だけverified=trueになりま
 重複保存型IMU sidecarの合算は拒否します。再生の統合は別途必要であり、
 2つのros2 bag playを同時起動するだけでは時刻の同期を保証できません。
 そのため本モードは現時点で任意の比較用で、通常記録の既定へは採用しません。
-# 通常運用のDDS・診断既定（2026-10-13）
+# 通常運用のDDS・診断既定
 
-`pm_core`とmission/debug recorderは、UDPv4＋SHM **2 MiB/participant**を既定で使う。
-missionの既定購読QoSはRELIABLE、有界履歴のまま。画像解像度・周波数は変えない。
-この容量はbag保存用RAMではなく、同一ホスト内の通信bufferである。
-launchで`dds_profile:=/absolute/path/to/profile.xml`を指定すると比較・復帰できる。
-親shellやOS全体の環境、systemd unitは変更しない。GUI/CLIから同じlaunchを
-起動すれば同じ既定が適用される。任意の`ros2 bag record`には自動適用しない。
+Fast DDSではUDPv4と共有メモリを併用します。参加者ごとの共有メモリ容量は
+`pm_core.launch.py` で8 MiB、Mission bagとDebug bagで2 MiBです。
+画像とIMUを同時に配信するCoreでは、受信処理が一時的に遅れたときの欠測を
+減らすために容量を増やしています。記録側の購読QoSやIMUの受信キュー長は変わりません。
+各launchで `dds_profile` にXMLファイルの絶対パスを指定すると設定を切り替えられます。
+
+Mission bagは、CPUが混雑したときにセンサーやVOの処理が遅れにくいように、
+`record_trial` とその子プロセスのnice値を既定で5にします。
+起動元のnice値が5以上ならその値を維持します。実効値はbag内の
+`provenance/recording.json` の `recorder_nice` に記録します。
+Debug bagと通常の `ros2 bag record` の優先度は変更しません。
+
+従来の設定で比較する場合は、各起動コマンドに次の引数を追加します。
+
+- Coreは `dds_profile:="$(ros2 pkg prefix pm_bringup)/share/pm_bringup/config/dds_transport_2m.xml"`
+- Mission bagは `mission_nice:=0`（`record_trial` を直接実行する場合は `--mission-nice 0`）
 
 OpenVINSのnative状態、timing、追加consoleファイル、実効parameter dumpは既定OFF。
 必要時だけ以下を指定する（core側の引数）。

@@ -966,7 +966,8 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         ),
     ]
 
-    return LaunchDescription(launch_transport_actions() + [
+    # 記録を内包する旧構成は従来の2 MiBを維持する。
+    return LaunchDescription(launch_transport_actions(core=not legacy_recording) + [
         DeclareLaunchArgument('_manual_without_gnss', default_value='false'),
         DeclareLaunchArgument('_monitor_gnss_receiver', default_value='false'),
         # native診断は調査時だけONにする。ROS出力・異常警告は維持する。

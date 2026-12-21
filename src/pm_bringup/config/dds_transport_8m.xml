@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Coreでは画像とIMUの受信が一時的に遅れてもデータを保持できるよう、
+     Fast DDSの参加者ごとに8 MiBを割り当てる。通信経路は2 MiB版と共通。 -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor><transport_id>pm_udp</transport_id><type>UDPv4</type></transport_descriptor>
+    <transport_descriptor><transport_id>pm_shm</transport_id><type>SHM</type><segment_size>8388608</segment_size></transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="pm_transport" is_default_profile="true">
+    <rtps><userTransports><transport_id>pm_udp</transport_id><transport_id>pm_shm</transport_id></userTransports><useBuiltinTransports>false</useBuiltinTransports></rtps>
+  </participant>
+</profiles>

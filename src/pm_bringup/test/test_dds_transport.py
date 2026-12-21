@@ -7,11 +7,12 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from pm_bringup.dds_transport import transport_environment, launch_transport_actions
 
 
-def test_xml_capacity_and_transport():
-    path = Path(__file__).parents[1]/'config/dds_transport_2m.xml'
+@pytest.mark.parametrize('size', [2, 8])
+def test_xml_capacity_and_transport(size):
+    path = Path(__file__).parents[1]/f'config/dds_transport_{size}m.xml'
     root = ET.parse(path).getroot()
     ns = {'d': 'http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles'}
-    assert root.find('.//d:segment_size', ns).text == '2097152'
+    assert root.find('.//d:segment_size', ns).text == str(size * 1024 * 1024)
     assert [x.text for x in root.findall('.//d:type', ns)] == ['UDPv4', 'SHM']
     assert root.find('.//d:useBuiltinTransports', ns).text == 'false'
 
@@ -53,9 +54,42 @@ def test_core_native_diagnostics_default_off():
     for action in create_launch_description(drive_default=False).entities:
         if isinstance(action, DeclareLaunchArgument):
             action.execute(context)
+    assert Path(context.launch_configurations['dds_profile']).name == 'dds_transport_8m.xml'
     for name in ('openvins_save_total_state', 'openvins_record_timing',
                  'openvins_console_log', 'openvins_parameter_snapshot',
                  'openvins_imu_input_diagnostics', 'wit_timing_diagnostics',
                  'oak_timing_diagnostics', 'mapper_callback_diagnostics',
                  'mapper_executor_diagnostics', 'vio_adapter_diagnostics'):
         assert context.launch_configurations[name] == 'false'
+
+
+@pytest.mark.parametrize('profile', ['mission', 'debug', 'legacy'])
+def test_recording_profiles(profile):
+    """記録用の通信容量と、Mission bagだけに適用する優先度を確認する。"""
+    from pm_bringup.bag_launch import create_bag_launch
+    from pm_bringup.stack_launch import create_launch_description
+    description = (create_launch_description(legacy_recording=True)
+                   if profile == 'legacy' else create_bag_launch(profile))
+    context = LaunchContext()
+    for action in description.entities:
+        if isinstance(action, DeclareLaunchArgument):
+            action.execute(context)
+    args = context.launch_configurations
+    assert Path(args['dds_profile']).name == 'dds_transport_2m.xml'
+    assert args.get('mission_nice') == ('5' if profile == 'mission' else None)
+
+
+@pytest.mark.parametrize('profile,current,target,expected', [
+    ('mission', 0, 5, 5), ('mission', 5, 5, 5), ('mission', 8, 5, 8),
+    ('mission', 0, 0, 0), ('debug', 0, 5, 0),
+])
+def test_recorder_priority(monkeypatch, profile, current, target, expected):
+    """テスト環境の優先度を変えず、継承したnice値への二重加算を検出する。"""
+    from pm_bringup import record_trial
+    changes = []
+    monkeypatch.setattr(record_trial.os, 'getpriority',
+                        lambda *_: changes[-1] if changes else current)
+    monkeypatch.setattr(record_trial.os, 'setpriority',
+                        lambda kind, pid, value: changes.append(value))
+    assert record_trial.configure_recorder_priority(profile, target) == expected
+    assert changes == ([expected] if expected != current else [])

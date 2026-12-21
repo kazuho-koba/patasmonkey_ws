@@ -205,7 +205,8 @@ VIO継続を確認したが、過負荷の根治・任意の長時間停止へ�
 従来条件へは`openvins_imu_history_depth:=5`で戻せる。
 # 追加診断は既定OFF
 
-通常起動はUDPv4＋SHM 2 MiB/participant。OpenVINSのnative状態・処理時間・
+通常起動ではUDPv4と共有メモリを併用する。共有メモリは参加者ごとにCoreで8 MiB、
+記録側で2 MiBを割り当てる。OpenVINSのnative状態・処理時間・
 追加consoleファイル・parameter dumpは、それぞれ
 `openvins_save_total_state`、`openvins_record_timing`、`openvins_console_log`、
 `openvins_parameter_snapshot`を`true`にしたときだけ保存する。

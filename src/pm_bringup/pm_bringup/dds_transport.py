@@ -5,9 +5,10 @@ from launch.actions import OpaqueFunction, DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 
 
-def default_profile():
+def default_profile(*, core=False):
     """インストール先からXMLを解決し、ホスト固定パスを避ける。"""
-    return str(Path(get_package_share_directory('pm_bringup'))/'config/dds_transport_2m.xml')
+    filename = 'dds_transport_8m.xml' if core else 'dds_transport_2m.xml'
+    return str(Path(get_package_share_directory('pm_bringup'))/'config'/filename)
 
 
 def transport_environment(profile, environment, diagnostics=False):
@@ -32,20 +33,22 @@ def transport_environment(profile, environment, diagnostics=False):
     return result
 
 
-def launch_transport_actions():
+def launch_transport_actions(*, core=False):
     """node生成前にlaunch contextへ適用する。sensorは起動しない。"""
     def configure(context):
         enabled = LaunchConfiguration('dds_receive_diagnostics').perform(context).lower()
         if enabled not in ('true', 'false'):
             raise ValueError('dds_receive_diagnosticsはtrue/falseで指定してください')
-        updated = transport_environment(LaunchConfiguration('dds_profile').perform(context),
+        updated = transport_environment(LaunchConfiguration('dds_profile').perform(context)
+                                        or default_profile(core=core),
                                         context.environment, enabled == 'true')
         for key in ('PM_DDS_TRACE', 'PM_RCL_TRACE_PATH', 'LD_PRELOAD'):
             context.environment.pop(key, None)
         context.environment.update(updated)
         return []
-    return [DeclareLaunchArgument('dds_profile', default_value=default_profile(),
-                                 description='Fast DDS XML。既定UDPv4＋SHM 2 MiB/participant'),
+    return [DeclareLaunchArgument('dds_profile', default_value=default_profile(core=core),
+                                 description='Fast DDSの通信設定。既定の共有メモリ容量は参加者ごとに'
+                                             + ('8 MiB' if core else '2 MiB')),
             DeclareLaunchArgument('dds_receive_diagnostics', default_value='false',
                                  description='明示指定したLD_PRELOAD等の受信診断を継承する'),
             OpaqueFunction(function=configure)]
