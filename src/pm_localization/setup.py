@@ -38,6 +38,7 @@ setup(
             'horizontal_velocity_projection_node = pm_localization.horizontal_velocity_projection_node:main',
             'local_odometry_composer_node = pm_localization.local_odometry_composer_node:main',
             'global_odometry_composer_node = pm_localization.global_odometry_composer_node:main',
+            'local_odometry_pair = pm_localization.local_odometry_pair:main',
             'attitude_height_observer_node = pm_localization.attitude_height_observer_node:main',
             'heading_initializer_node = pm_localization.heading_initializer_node:main',
             'gnss_fix_gate_node = pm_localization.gnss_fix_gate_node:main',

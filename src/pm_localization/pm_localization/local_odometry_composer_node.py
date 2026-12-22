@@ -44,7 +44,7 @@ def quaternion_from_rpy(roll, pitch, yaw):
 
 
 class LocalOdometryComposerNode(Node):
-    def __init__(self) -> None:
+    def __init__(self, *, subscribe_vertical=True) -> None:
         super().__init__("local_odometry_composer_node")
         self.declare_parameter("horizontal_topic", "/odometry/local_horizontal")
         self.declare_parameter("vertical_topic", "/odometry/local_vertical")
@@ -61,7 +61,8 @@ class LocalOdometryComposerNode(Node):
         self.vertical = None
         self.publisher = self.create_publisher(Odometry, self.output_topic, 20)
         self.tf_broadcaster = TransformBroadcaster(self) if self.publish_tf else None
-        self.create_subscription(Odometry, self.vertical_topic, self.vertical_callback, 20)
+        if subscribe_vertical:
+            self.create_subscription(Odometry, self.vertical_topic, self.vertical_callback, 20)
         self.create_subscription(Odometry, self.horizontal_topic, self.horizontal_callback, 50)
 
     def vertical_callback(self, message: Odometry) -> None:
@@ -70,6 +71,7 @@ class LocalOdometryComposerNode(Node):
         self.vertical = message
 
     def horizontal_callback(self, horizontal: Odometry) -> None:
+        # 統合時は別スレッドが参照を差し替えるため、今回使う状態をここで固定する。
         vertical = self.vertical
         # 水平messageを出力周期とtimestampの基準にする。VIO高さが保持中または
         # 未到着でも、EKFの時間軸を維持できる。

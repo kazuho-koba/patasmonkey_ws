@@ -29,6 +29,20 @@ flowchart LR
   OG -->|map基準odometry| N
 ```
 
+### 姿勢・高さ推定とローカルオドメトリ合成
+
+`pm_bringup` の共通起動設定では、`separated_offroad` と `separated_projected` で
+2つのノードを既定で同一プロセス（`local_odometry_pair`）内の別スレッドで実行します。
+推定側は `/odometry/local_vertical` の配信を続け、合成側には最新の値を直接渡します。
+統合時は、このトピックに外部から配信しても合成側には届きません。
+
+水平推定を受信するたびに、最後の姿勢・高さを使って `/odometry/local` と
+`odom → base_link` のTFを配信します。鉛直状態が一度も届いていない場合は
+水平推定の姿勢と高さ0を使います。鉛直状態の更新が止まっても合成を続けます。
+
+従来の別プロセス構成に戻す場合は起動引数に `use_local_odometry_pair:=false` を
+追加してください。統合時は片方の処理が例外で終了すると両ノードが終了します。
+
 ### local odometry
 
 `pm_core.launch.py`の`localization_mode`で次の５構成を選べます。既定は

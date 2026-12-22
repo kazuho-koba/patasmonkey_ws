@@ -710,19 +710,27 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         remappings=[('odometry/filtered', '/odometry/local'),
                     ('set_pose', '/localization/local/set_pose')],
     )
+    # 統合時も両ノードの名前は維持する。プロセス全体への名前の上書きは避ける。
+    def odometry_condition(integrated):
+        return IfCondition(PythonExpression([
+            "'", localization_mode, "' in ['separated_offroad', 'separated_projected']",
+            " and '", LaunchConfiguration("use_local_odometry_pair"),
+            "' == '", "true" if integrated else "false", "'",
+        ]))
+
+    local_odometry_pair = Node(
+        package="pm_localization", executable="local_odometry_pair",
+        output="screen", condition=odometry_condition(True),
+    )
     attitude_height_observer_node = Node(
         package="pm_localization", executable="attitude_height_observer_node",
         name="attitude_height_observer_node", output="screen",
-        condition=IfCondition(PythonExpression([
-            "'", localization_mode, "' in ['separated_offroad', 'separated_projected']",
-        ])),
+        condition=odometry_condition(False),
     )
     local_odometry_composer_node = Node(
         package="pm_localization", executable="local_odometry_composer_node",
         name="local_odometry_composer_node", output="screen",
-        condition=IfCondition(PythonExpression([
-            "'", localization_mode, "' in ['separated_offroad', 'separated_projected']",
-        ])),
+        condition=odometry_condition(False),
     )
     # 分離profileでは静止時の補正磁気から両EKFを初期化し、GNSS軸を検証する。
     heading_initializer_node = Node(
@@ -931,6 +939,7 @@ def create_launch_description(legacy_recording=False, drive_default=True):
                 projected_velocity_node,
                 ekf_local_projected_node,
                 ekf_local_3d_node,
+                local_odometry_pair,
                 attitude_height_observer_node,
                 local_odometry_composer_node,
                 heading_initializer_node,
@@ -1047,6 +1056,9 @@ def create_launch_description(legacy_recording=False, drive_default=True):
         # 約126 HzのIMUに対し、実測181.6 msのVIO受信空白は約23件分。
         # 32件（約254 ms）で有限の余裕を持たせる。追加subscriberや積分緩和はしない。
         # 実センサ欠測や長時間の受信停止は修復できず、比較時は5へ戻せる。
+        DeclareLaunchArgument("use_local_odometry_pair", default_value="true",
+                              choices=["true", "false"],
+                              description="姿勢・高さ推定とローカルオドメトリ合成を同一プロセスで実行する"),
         DeclareLaunchArgument("openvins_imu_history_depth", default_value="32"),
         DeclareLaunchArgument("openvins_imu_input_diagnostics", default_value="false"),
         DeclareLaunchArgument("openvins_verbosity", default_value="WARNING",

@@ -35,8 +35,9 @@ def quaternion_from_roll_pitch(roll, pitch):
 
 
 class AttitudeHeightObserverNode(Node):
-    def __init__(self):
+    def __init__(self, *, on_vertical=None):
         super().__init__("attitude_height_observer_node")
+        self._on_vertical = on_vertical
         self.declare_parameter("imu_topic", "/wit/imu")
         self.declare_parameter("height_topic", "/vio/odometry/gated")
         self.declare_parameter("output_topic", "/odometry/local_vertical")
@@ -116,6 +117,10 @@ class AttitudeHeightObserverNode(Node):
         output.pose.covariance[35] = 1e6
         output.twist.covariance[14] = 1e6
         self.publisher.publish(output)
+        # 外部への配信は維持し、統合時だけ同じ状態を合成側へ直接渡す。
+        # 各回で新しいOdometryを生成し、受け渡し後の内容は変更しない。
+        if self._on_vertical is not None:
+            self._on_vertical(output)
 
 
 def main(args=None):
