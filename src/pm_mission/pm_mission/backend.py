@@ -1,6 +1,7 @@
 """ROS callbackをQtのqueued signalへ渡し、画面のthreadで受信状態を扱う。"""
 import math
 import threading
+import time
 
 from PyQt5.QtCore import QObject, pyqtSignal
 import rclpy
@@ -22,6 +23,7 @@ class MissionBackend(Node):
     def __init__(self, config, events):
         super().__init__('mission_planner_backend')
         self.events = events
+        self.latest_fix = None
         self.client = self.create_client(UploadMission, config['upload_service'])
         self.create_subscription(NavSatFix, config['gnss_topic'], self.fix,
                                  qos_profile_sensor_data)
@@ -32,7 +34,12 @@ class MissionBackend(Node):
         if (message.status.status >= 0 and math.isfinite(message.latitude)
                 and math.isfinite(message.longitude) and abs(message.latitude) <= 90
                 and abs(message.longitude) <= 180):
+            # 受信時刻と位置を一緒に更新する。PCとJetsonの時計の差に依存しない。
+            self.latest_fix = (time.monotonic(), message.latitude, message.longitude)
             self.events.position.emit(message.latitude, message.longitude)
+        else:
+            # 地図の最終位置は残しても、測位を失った時点で新規経路には使用しない。
+            self.latest_fix = None
 
     def submit(self, document, request_id):
         """同期送信はせずfuture完了を通知する。timeout管理はview側timerが行う。"""

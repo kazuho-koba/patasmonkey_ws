@@ -29,6 +29,7 @@ def geographic(x, y, zoom):
 
 class MissionMap(QWidget):
     """クリック追加・点drag移動・背景drag panを区別して経路変更を通知する。"""
+    goal_selected = pyqtSignal(float, float)
     add_point = pyqtSignal(float, float)
     move_point = pyqtSignal(int, float, float)
     selection_changed = pyqtSignal(int)
@@ -48,6 +49,7 @@ class MissionMap(QWidget):
         self.points = []
         self.selected = -1
         self.vehicle = None
+        self.pick_goal = False
         self.edit_mode = True
         self._press = self._last = None
         self._hit = -1
@@ -74,6 +76,18 @@ class MissionMap(QWidget):
         self.points = points
         self.selected = selected
         self.update()
+
+    def show_endpoints(self):
+        """始点か終点が画面外なら、両点を確認できる範囲まで地図を広げる。"""
+        start, goal = [self.pixel(p['latitude'], p['longitude']) for p in self.points]
+        area = self.rect().adjusted(20, 20, -20, -20)
+        if area.contains(start.toPoint()) and area.contains(goal.toPoint()):
+            return
+        # 投影後の中点に移動する。画面に収まる場合は現在の縮尺を維持する。
+        self.set_center(*self.coordinate((start+goal)/2))
+        factor = max(abs(start.x()-goal.x()) / area.width(),
+                     abs(start.y()-goal.y()) / area.height(), 1.)
+        self.set_zoom(self.zoom - math.log2(factor))
 
     def set_center(self, latitude, longitude):
         self.center = (max(-85.05112878, min(85.05112878, latitude)), longitude)
@@ -107,7 +121,7 @@ class MissionMap(QWidget):
         self._press = self._last = event.pos()
         self._dragged = False
         self._hit = -1
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.LeftButton and not self.pick_goal:
             for index in reversed(range(len(self.points))):
                 point = self.points[index]
                 pixel = self.pixel(point['latitude'], point['longitude'])
@@ -135,11 +149,16 @@ class MissionMap(QWidget):
     def mouseReleaseEvent(self, event):
         if self._press is None:
             return
-        if (not self._dragged and self._hit < 0 and self.edit_mode
-                and event.button() == Qt.LeftButton):
-            self.add_point.emit(*self.coordinate(event.pos()))
+        # 保存確認のダイアログを開く前に押下状態を解除する。
+        pick = self.pick_goal
+        clicked = (not self._dragged and self._hit < 0 and event.button() == Qt.LeftButton
+                   and self.rect().contains(event.pos())
+                   and (event.pos()-self._press).manhattanLength() < QApplication.startDragDistance())
         self._press = self._last = None
         self.setCursor(Qt.ArrowCursor)
+        if clicked and (pick or self.edit_mode):
+            signal = self.goal_selected if pick else self.add_point
+            signal.emit(*self.coordinate(event.pos()))
 
     def paintEvent(self, event):
         painter = QPainter(self)

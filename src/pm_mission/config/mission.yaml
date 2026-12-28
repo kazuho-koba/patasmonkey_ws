@@ -1,6 +1,8 @@
 # Laptop側の編集・送信設定。純粋なUI設定はROS parameterにしない。
 mission_directory: ~/.local/share/pm_mission/missions
 upload_timeout_sec: 15.0
+# ゴール指定時に始点として使えるGNSS測位の受信後の有効時間（秒）。
+direct_fix_timeout_sec: 2.0
 ros:
   # 既存pm_guiで確認済みのNavSatFix source。odomのx/yを緯度経度にしない。
   gnss_topic: /fix

@@ -89,3 +89,71 @@ def test_reverse_route(tmp_path, monkeypatch):
         window.dirty = False
         window.close()
         app.processEvents()
+
+
+def test_direct_goal_click_and_upload(tmp_path, monkeypatch):
+    """実機に接続せず、測位と地図操作から送付要求までを確認する。"""
+    import time
+    import yaml
+    from PyQt5.QtCore import QPoint, Qt
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QApplication
+    from pm_mission.app import MissionWindow
+    from pm_mission.backend import Events, MissionBackend
+    app = QApplication.instance() or QApplication([])
+    config = yaml.safe_load((Path(__file__).resolve().parents[1]/'config/mission.yaml').read_text())
+    config['map'].update(online_tiles_enabled=False, tile_cache_dir=str(tmp_path/'tiles'))
+    sent, errors = [], []
+    events = Events()
+    backend = SimpleNamespace(client=SimpleNamespace(service_is_ready=lambda: True),
+                              latest_fix=None, events=events,
+                              submit=lambda doc, rid: sent.append(to_message(doc)))
+    window = MissionWindow(config, backend, events)
+    window.timer.stop()
+    monkeypatch.setattr(window, 'fail', errors.append)
+    window.show()
+    app.processEvents()
+    canvas = window.map
+    target = canvas.rect().center()+QPoint(50, -30)
+    window.direct.click()
+    QTest.mouseClick(canvas, Qt.LeftButton, pos=target)
+    assert errors and not window.document['waypoints']
+    fix = SimpleNamespace(status=SimpleNamespace(status=0), latitude=35., longitude=139.)
+    MissionBackend.fix(backend, fix)
+    fix.status.status = -1
+    MissionBackend.fix(backend, fix)
+    assert backend.latest_fix is None
+    backend.latest_fix = (time.monotonic()-3, 35., 139.)
+    QTest.mouseClick(canvas, Qt.LeftButton, pos=target)
+    assert len(errors) == 2 and window.direct.isChecked()
+    fix.status.status = 0
+    MissionBackend.fix(backend, fix)
+    QTest.mousePress(canvas, Qt.LeftButton, pos=target)
+    QTest.mouseRelease(canvas, Qt.LeftButton, pos=target+QPoint(30, 0))
+    QTest.mouseClick(canvas, Qt.RightButton, pos=target)
+    assert not window.document['waypoints']
+    goal = canvas.coordinate(target)
+    QTest.mouseClick(canvas, Qt.LeftButton, pos=target)
+    points = window.document['waypoints']
+    assert [p['attribute'] for p in points] == ['start', 'goal']
+    assert [(p['latitude'], p['longitude']) for p in points] == [(35., 139.), goal]
+    assert not window.direct.isChecked() and not sent
+    # 車両が画面外にある場合も始点と終点の両方を見渡せる。
+    canvas.set_center(35.01, 139.01)
+    canvas.set_zoom(22)
+    canvas.show_endpoints()
+    for point in points:
+        assert canvas.rect().contains(canvas.pixel(point["latitude"], point["longitude"]).toPoint())
+    original = copy.deepcopy(window.document)
+    window.direct.click()
+    monkeypatch.setattr(window, 'discard_or_save', lambda: False)
+    QTest.mouseClick(canvas, Qt.LeftButton, pos=target)
+    assert window.document == original and not sent
+    window.send_button.click()
+    assert len(sent) == 1 and from_message(sent[0]) == validate(original, True)
+    assert not window.direct.isEnabled()
+    window.pending = None
+    window.dirty = False
+    monkeypatch.setattr(window, 'discard_or_save', lambda: True)
+    window.close()
+    app.processEvents()

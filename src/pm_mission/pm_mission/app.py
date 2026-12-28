@@ -3,6 +3,7 @@ import argparse
 import copy
 import hashlib
 import json
+import math
 import os
 import signal
 import sys
@@ -78,6 +79,12 @@ class MissionWindow(QMainWindow):
         root.addWidget(self.upload_state)
         self.map = MissionMap(config['map'])
         self.map.add_point.connect(self.add)
+        self.map.goal_selected.connect(self.create_direct_route)
+        self.direct = QPushButton('現在地からゴールを指定')
+        self.direct.setCheckable(True)
+        self.direct.setStyleSheet('QPushButton:checked {background:#f4d35e;color:#101820;}')
+        self.direct.toggled.connect(self.pick_goal)
+        controls.insertWidget(1, self.direct)
         self.map.move_point.connect(self.move)
         self.map.selection_changed.connect(self.select)
         self.table = QTableWidget(0, 6)
@@ -238,6 +245,51 @@ class MissionWindow(QMainWindow):
         self.status.setText(text)
         self.status.setStyleSheet('color:#f0f3bd')
 
+    def pick_goal(self, enabled):
+        """次の左クリックだけをゴール指定に使い、通常の経路編集と区別する。"""
+        self.map.pick_goal = enabled
+        self.edit.setEnabled(not enabled)
+        self.direct.setText('ゴール指定をキャンセル' if enabled else '現在地からゴールを指定')
+        self._status('地図を左クリックしてゴールを指定してください。ドラッグで地図を移動できます。'
+                     if enabled else 'ゴール指定を解除しました。')
+        self.poll()
+
+    def create_direct_route(self, latitude, longitude):
+        """クリック時の測位を始点として、新しい2点経路を作る。送信は別操作。"""
+        if not self.direct.isChecked() or self.pending:
+            return
+        fix = self.backend.latest_fix
+        timeout = float(self.config.get('direct_fix_timeout_sec', 2.0))
+        if fix is None or not (0 <= time.monotonic()-fix[0] <= timeout):
+            self.fail('新しいGNSS測位を受信してから、もう一度ゴールを指定してください。')
+            return
+        _, lat, lon = fix
+        # 短い経路の表示用に球面距離を概算する。走行可否はUGV側で判定する。
+        half_lat = math.radians(latitude-lat) / 2
+        half_lon = math.radians(longitude-lon) / 2
+        h = (math.sin(half_lat)**2 + math.cos(math.radians(lat))
+             * math.cos(math.radians(latitude)) * math.sin(half_lon)**2)
+        distance = 2 * 6371000 * math.asin(min(1., math.sqrt(h)))
+        if distance < 0.01:
+            self.fail('現在地と異なる地点を指定してください。')
+            return
+        route = new_mission()
+        route['name'] = '現在地からゴールまで'
+        for kind, x, y in [('start', lat, lon), ('goal', latitude, longitude)]:
+            route['waypoints'].append(dict(waypoint_id=str(uuid.uuid4()), latitude=x,
+                                           longitude=y, attribute=kind, pause_sec=0., note=''))
+        # 既存ファイルへの上書きを避ける。キャンセル時は選択点も含めて維持する。
+        self.direct.setChecked(False)
+        if not self.discard_or_save():
+            return
+        self.document = route
+        self.path = None
+        self.selected = 1
+        self.name.setText(route['name'])
+        self.changed()
+        self.map.show_endpoints()
+        self._status(f'直線距離は約{distance:.1f} mです。始点とゴールを確認し、UGVへ送付してください。')
+
     def add(self, latitude, longitude):
         points = self.document['waypoints']
         if len(points) >= MAX_POINTS:
@@ -335,6 +387,7 @@ class MissionWindow(QMainWindow):
         return self.save() if response == QMessageBox.Save else True
 
     def new(self):
+        self.direct.setChecked(False)
         if self.discard_or_save():
             self.document = new_mission()
             self.path = None
@@ -345,6 +398,7 @@ class MissionWindow(QMainWindow):
             self._status('新規経路を作成しました。地図クリックで経路点を追加できます。')
 
     def load(self):
+        self.direct.setChecked(False)
         if not self.discard_or_save():
             return
         path, _ = QFileDialog.getOpenFileName(self, 'ミッション読み込み',
@@ -386,7 +440,7 @@ class MissionWindow(QMainWindow):
             return False
 
     def send(self):
-        if self.pending:
+        if self.pending or self.direct.isChecked():
             return
         try:
             document = validate(self.document, True)
@@ -429,7 +483,11 @@ class MissionWindow(QMainWindow):
             self.status.setStyleSheet('color:#ff9f1c')
         reason = (self._submission_error or ('UGVの受信nodeが未接続です' if not ready else '')
                   or ('別の送付の受領確認待ちです' if self.pending else ''))
-        self.send_button.setEnabled(ready and self.pending is None and not self._submission_error)
+        self.direct.setEnabled(self.pending is None)
+        self.send_button.setEnabled(ready and self.pending is None and not self._submission_error
+                                    and not self.direct.isChecked())
+        if self.direct.isChecked():
+            reason = 'ゴールを指定するか、指定をキャンセルしてください。'
         self.send_button.setToolTip(reason or 'UGVへ経路を保存し、受領完了を確認します。走行は開始しません。')
         self._route_info()
 
