@@ -64,15 +64,16 @@ ROS 2 Foxy stack for Patasmonkey UGV. Target is Jetson AGX Xavier / Ubuntu
 
 ## Session records
 
-Group conversation records and reports by the exact session title by default.
-For the ongoing local-planning/traversability workstream, use the stable topic
-folder `perception` for both session records and reports. Use:
+対話ログは `notes/codex_sessions/<分野>/`、レポートは `notes/reports/<分野>/`
+に保存する。セッション内で話題が変わった場合も、依頼ごとに主な検証対象で
+分野を選び、関連するログとレポートの分野をそろえる。
 
-- `notes/codex_sessions/perception/YYYYMMDD_HHMMSS_<brief-description>.md`
-- `notes/reports/perception/<report-name>.md`
-
-経路計画のworkstreamは `notes/codex_sessions/planner/` と
-`notes/reports/planner/` を使う。対話ログ用に `notes/sessions/` は作成しない。
+- `planning` は経路計画、MPPI、経路追従に使う。旧 `planner` は既存資料の参照用とする。
+- `slam` はSLAM地図の作成、既存地図での再定位、SLAMの負荷試験に使う。
+- `localization` はVO・VIO、オドメトリ、方位・姿勢推定に使う。
+- `perception` は路面認識と走行可能性評価、`sensors` はセンサーの取得・配信、
+  `vehicle control` は駆動系、`env` は開発・実行環境とシステム全体の負荷調査に使う。
+- その他の分野も既存の分類を優先する。対話ログ用に `notes/sessions/` は作成しない。
 
 Keep report figures and other required assets beside their report. Do not mix
 records or reports from different sessions. These records, reports, and their

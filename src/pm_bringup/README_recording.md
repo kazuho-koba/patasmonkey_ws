@@ -121,11 +121,11 @@ cacheを有効にすれば非同期writerになると仮定してはいけませ
 ros2 launch pm_bringup mission_bag.launch.py max_cache_messages:=0
 ```
 
-missionの既定QoSはbag_qos_mission_buffered.yamlです。実測の約0.5～0.7秒の
-記録停滞を根拠に、左右画像20件、RGB/depth等10件（約1秒分）、
-IMU200件、local EKF100件等の有界履歴を使用します。publisherやOpenVINSのQoSは変更しません。
-明示対象以外は自動QoS、debugは従来のbag_qos.yamlのままです。
-RAM・記録遅延との交換条件であり、完全無欠測や常時低遅延は保証しません。
+Mission bagの既定QoSは `bag_qos_mission_buffered.yaml` で設定します。
+記録処理が一時的に遅れたときに備え、記録側でOAK-DのIMU（`/oak/imu/data`）を最大400件、
+WITのIMUを200件、左右画像を各20件、RGB画像と深度画像を各10件、ローカルEKFの出力を100件保持します。
+保持件数を増やすとメモリ使用量や記録遅延が増える場合があり、欠測を完全には防げません。
+配信側とOpenVINSのQoSは変更しません。指定のないトピックには自動選択したQoSを使い、debugでは従来の `bag_qos.yaml` を使います。
 旧一括launchのrecorderにはこの既定変更は適用されません。
 
 旧設定へ戻す場合はqos_profile_overrides_pathにpackage内のbag_qos.yamlの実パスを指定します。

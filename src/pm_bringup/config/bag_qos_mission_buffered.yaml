@@ -1,5 +1,5 @@
 # missionの短時間停滞を吸収する既定QoS。debugは従来のbag_qos.yamlを使用する。
-# 実測の約0.5～0.7秒の停滞を基に、画像は約1秒、軽量高レートtopicは1～2秒分。
+# 画像は約1秒分、OAK-DのIMUは約126 Hzで約3秒分を保持する。
 # RELIABLE publisherが確認済みのtopicのみ明示する。未知のtopicは自動QoSを維持。
 # 履歴は欠測保証ではなく、一時的なRAM・待ち時間増加との交換条件である。
 /oak/stereo/recording_snapshot:
@@ -59,7 +59,7 @@
   durability: volatile
 /oak/imu/data:
   history: keep_last
-  depth: 200
+  depth: 400
   reliability: reliable
   durability: volatile
 /wit/imu:

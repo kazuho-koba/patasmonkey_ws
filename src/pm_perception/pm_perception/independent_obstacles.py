@@ -89,10 +89,14 @@ class IndependentObstacles:
         if not finite.all():
             points = points[finite.all(axis=1)]
         origin,retained=self.retention_window(center,yaw)
-        # rolling領域外は破棄する。時間経過だけでは危険を解除しない。
-        self.cells={k:v for k,v in self.cells.items() if
-                    origin[0]<=k[0]<origin[0]+self.width and origin[1]<=k[1]<origin[1]+self.height
-                    and retained[k[1]-origin[1],k[0]-origin[0]]}
+        # 画像内で共通の原点をセル単位の整数で取り出し、セルごとの配列参照を減らす。
+        # 外接矩形の内側でも、車体の向きに応じた保持領域から外れたセルは破棄する。
+        ox, oy = map(int, origin)
+        self.cells = {
+            key: state for key, state in self.cells.items()
+            if ox <= key[0] < ox + self.width and oy <= key[1] < oy + self.height
+            and retained[key[1] - oy, key[0] - ox]
+        }
         # XYを別々に処理し、点ごとに2列の中間配列を作るコストを避ける。
         ix = np.floor(points[:, 0]/self.res).astype(int) - origin[0]
         iy = np.floor(points[:, 1]/self.res).astype(int) - origin[1]
@@ -162,7 +166,8 @@ class IndependentObstacles:
             component_costs = np.zeros(known.shape, dtype=int)
             component_costs[known] = np.rint(np.clip(scores[known], 0, 1) * 100)
         for index, slot in enumerate(observed):
-            yy,xx=divmod(int(slot),self.width);key=(int(origin[0]+xx),int(origin[1]+yy))
+            yy, xx = divmod(int(slot), self.width)
+            key = (ox + xx, oy + yy)
             state = self.cells.get(key)
             if state is None:
                 state = dict(obstacle=-1, terrain=-1, active=False, confirmed=False,
@@ -186,7 +191,9 @@ class IndependentObstacles:
         # 各受理画像につき一つの窓要素。欠測を0mには変換しない。
         for key,state in self.cells.items():
             if not state['active']:continue
-            ix,iy=np.asarray(key)-origin;slot=int(iy*self.width+ix)
+            # 絶対セル座標から現在の地図の添字を求め、未観測の危険セルも解除判定に含める。
+            ix, iy = key[0] - ox, key[1] - oy
+            slot = iy * self.width + ix
             if danger[slot]:continue
             good=(count[slot]>=max(self.min_points,int(np.ceil(self.count_ratio*state['points'])))
                   and np.isfinite(maximum[slot])

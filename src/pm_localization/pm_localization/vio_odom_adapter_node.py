@@ -252,8 +252,10 @@ class VioOdomAdapterNode(Node):
             out.pose.pose.orientation.x, out.pose.pose.orientation.y, out.pose.pose.orientation.z, out.pose.pose.orientation.w = q
             out.twist.twist.linear.x, out.twist.twist.linear.y, out.twist.twist.linear.z = map(float, velocity[:3])
             out.twist.twist.angular.x, out.twist.twist.angular.y, out.twist.twist.angular.z = map(float, velocity[3:])
-            out.pose.covariance = pose_cov.reshape(-1).tolist()
-            out.twist.covariance = twist_cov.reshape(-1).tolist()
+            # 各変換で新しく確保した6×6の共分散を行優先で並べる。
+            # Foxyのsetterはfloat64配列を直接受け取れるため、リストへの変換を省く。
+            out.pose.covariance = pose_cov.reshape(-1)
+            out.twist.covariance = twist_cov.reshape(-1)
             self.pub.publish(out)
             self.forwarded += 1
             self.state = 'forwarding'
