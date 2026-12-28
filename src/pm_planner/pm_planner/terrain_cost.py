@@ -56,10 +56,19 @@ class TerrainCost:
         dx = np.asarray(x) - self.origin[0]
         dy = np.asarray(y) - self.origin[1]
         c, s = self._cos, self._sin
-        ix = np.floor((c*dx+s*dy)/self.res).astype(np.int64)
-        iy = np.floor((-s*dx+c*dy)/self.res).astype(np.int64)
+        if c == 1. and s == 0.:
+            # 地図軸が一致するときだけ回転を省く。異なる形状の入力も同じ格子に展開する。
+            if dx.shape != dy.shape:
+                dx, dy = np.broadcast_arrays(dx, dy)
+            ix = np.floor(dx/self.res).astype(np.int64)
+            iy = np.floor(dy/self.res).astype(np.int64)
+        else:
+            ix = np.floor((c*dx+s*dy)/self.res).astype(np.int64)
+            iy = np.floor((-s*dx+c*dy)/self.res).astype(np.int64)
         inside = (ix >= 0) & (ix < self.width) & (iy >= 0) & (iy < self.height)
         # 範囲外の点は配列参照時だけ原点に置き換え、判定には必ずマスクを使う。
+        if inside.all():
+            return iy, ix, inside
         return np.where(inside, iy, 0), np.where(inside, ix, 0), inside
 
     def sample(self, x, y):

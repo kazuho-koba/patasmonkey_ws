@@ -17,6 +17,7 @@ import threading
 import time
 
 import rclpy
+from pm_bringup.mcap_writeback import start_writeback
 from rclpy.node import Node
 from rcl_interfaces.srv import ListParameters, GetParameters
 from std_msgs.msg import String
@@ -99,7 +100,7 @@ def verify_recorder(output, child):
 
 
 def select_qos_path(share, profile, override):
-    """明示指定を優先し、missionだけ実機確認済みの有界履歴へ切り替える。"""
+    """明示指定を優先し、未指定の場合はMission bagに専用のQoS設定を使う。"""
     if override:
         return Path(override).expanduser().absolute()
     return share/'config'/('bag_qos_mission_buffered.yaml'
@@ -284,6 +285,7 @@ def main(argv=None):
     """recorderだけを子sessionで起動し、missionは実行条件も同梱する。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile',choices=['mission','debug'],required=True)
+    parser.add_argument("--mission-writeback", choices=("true", "false"), default="true")
     parser.add_argument('--mission-nice', type=int, choices=range(20), default=5,
                         help='Mission bagのnice値の下限。大きいほどCPUの優先度が下がる')
     parser.add_argument('--output',required=True)
@@ -379,6 +381,9 @@ def main(argv=None):
         raise RuntimeError('購読QoS設定が存在しません: '+str(qos_path))
     # ROSの初期化とレコーダー起動より前に設定し、Coreや呼び出し元には影響させない。
     recorder_nice = configure_recorder_priority(args.profile, args.mission_nice)
+    writeback = (args.profile == "mission" and args.storage == "mcap"
+                 and args.mission_writeback == "true")
+    finish_writeback = None
     output.parent.mkdir(parents=True,exist_ok=True)
     command = ['ros2','bag','record','-o',str(output),'-s',args.storage,
                '--max-cache-size', str(args.max_cache_size),
@@ -428,6 +433,8 @@ def main(argv=None):
     try:
         child = subprocess.Popen(command, env=child_environment, start_new_session=True)
         control.set_child(child)
+        if writeback:
+            finish_writeback = start_writeback(output)
         if auxiliary:
             # IMU modeは重複保存、bulk modeは画像・点群をmainから除外する。
             # 両modeで同じ所有child登録・SIGINT停止・metadataとwriter集計の照合を使う。
@@ -458,6 +465,7 @@ def main(argv=None):
         provenance = output/'provenance'
         provenance.mkdir()
         manifest = {'profile':args.profile, 'recorder_nice': recorder_nice, 'started_at_utc':utc_now(), 'command':command,
+                    "mission_writeback_requested": writeback,
                     'metadata_capture_timing': args.metadata_capture_timing,
                     'metadata_scope': ('recording_and_end' if args.metadata_capture_timing == 'during_recording'
                                        else 'post_recording_only_not_start_snapshot'),
@@ -527,6 +535,8 @@ def main(argv=None):
         # 正常停止ではSIGKILLやSSH切断を使わず、全childのmetadata確定まで待つ。
         for recorder in control.children:
             recorder.wait()
+        if finish_writeback is not None:
+            finish_writeback()
         if imu_log is not None:
             imu_log.close()
         if imu_child is not None:

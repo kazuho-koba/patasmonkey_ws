@@ -123,6 +123,10 @@ class MissionWindow(QMainWindow):
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, fn=callback: fn())
             edit_controls.addWidget(button)
+        self.reverse_button = QPushButton('経路を反転')
+        self.reverse_button.setToolTip('全経路点を逆順にし、スタートとゴールを入れ替えます。もう一度押すと元の順に戻ります。')
+        self.reverse_button.clicked.connect(self.reverse_route)
+        edit_controls.addWidget(self.reverse_button)
         edit_controls.addWidget(QLabel('属性で「大まかな通過点」と「必ず寄る点」を選択。GOALは必須・停止。'))
         root.addLayout(edit_controls)
         self.status = QLabel('経路をロード、または地図上で新規作成 → 編集・保存 → UGVへ読み込み。走行は開始しません。')
@@ -145,6 +149,7 @@ class MissionWindow(QMainWindow):
         self._refreshing = True
         self.table.blockSignals(True)
         points = self.document['waypoints']
+        self.reverse_button.setEnabled(len(points) >= 2)
         self.table.setRowCount(len(points))
         for row, point in enumerate(points):
             values = [str(row+1), '{:.8f}'.format(point['latitude']),
@@ -170,6 +175,24 @@ class MissionWindow(QMainWindow):
         self.map.set_route(points, self.selected)
         self.setWindowTitle(('＊ ' if self.dirty else '')+self.document['name']+' / Mission Planner')
         self._document_updated()
+
+    def reverse_route(self):
+        """編集中の経路を逆順にし、同じ地点を選択したまま地図と一覧を更新する。"""
+        points = self.document['waypoints']
+        if len(points) < 2:
+            return
+        points.reverse()
+        # 端点を強制的に上書きすると、編集中の一時停止や確認の指定が失われる。
+        # 方向に依存する属性だけを交換し、送付可否は通常の検証で判定する。
+        for point in points:
+            if point['attribute'] == 'start':
+                point['attribute'] = 'goal'
+            elif point['attribute'] == 'goal':
+                point['attribute'] = 'start'
+        if self.selected >= 0:
+            self.selected = len(points) - 1 - self.selected
+        self.changed()
+        self._status('経路を反転しました。保存やUGVへの送付は行っていません。')
 
     def rename(self, name):
         self.document['name'] = name

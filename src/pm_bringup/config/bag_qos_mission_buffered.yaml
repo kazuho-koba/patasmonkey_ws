@@ -59,7 +59,7 @@
   durability: volatile
 /oak/imu/data:
   history: keep_last
-  depth: 400
+  depth: 800
   reliability: reliable
   durability: volatile
 /wit/imu:

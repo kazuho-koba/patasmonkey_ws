@@ -5,6 +5,8 @@
   reliability: reliable
   durability: transient_local
 /tf_static:
+  # 記録側がQoSの初期化時に正の値を要求する。keep_allでは件数を制限しない。
+  depth: 1
   history: keep_all
   reliability: reliable
   durability: transient_local

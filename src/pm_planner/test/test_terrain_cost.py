@@ -142,3 +142,11 @@ def test_scalar_clearance_matches_rotated_grid():
     expected = env.clearance_risk(x, y, .6)
     actual = [env.clearance_risk(float(u), float(v), .6) for u, v in zip(x, y)]
     np.testing.assert_allclose(actual, expected, atol=1e-7)
+
+
+def test_axis_aligned_broadcast():
+    """回転を省いた場合も、縦横の座標列から作る全組み合わせを評価する。"""
+    env = grid(True)
+    x = np.array([[0., .5]])
+    y = np.array([[0.], [1.]])
+    np.testing.assert_array_equal(env.sample(x, y), [[0, 100], [0, 0]])

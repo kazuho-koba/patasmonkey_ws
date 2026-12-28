@@ -35,3 +35,57 @@ def test_qt_editor_can_select_required_visit(tmp_path):
     assert window.document['waypoints'][1]['attribute']=='visit'
     assert '必須' in LABELS[ATTRIBUTES.index('goal')]
     window.dirty=False;window.close();app.processEvents()
+
+
+def test_reverse_route(tmp_path, monkeypatch):
+    """新規経路と周回経路の反転で、地点の属性や保存済みファイルが変わらないことを確認する。"""
+    from PyQt5.QtWidgets import QApplication, QFileDialog
+    import yaml
+    from pm_mission.app import MissionWindow
+    from pm_mission.backend import Events
+
+    app = QApplication.instance() or QApplication([])
+    root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root / 'config/mission.yaml').read_text())
+    config['map'].update(online_tiles_enabled=False, tile_cache_dir=str(tmp_path / 'tiles'))
+    backend = SimpleNamespace(client=SimpleNamespace(service_is_ready=lambda: False))
+    window = MissionWindow(config, backend, Events())
+    window.timer.stop()
+    try:
+        assert not window.reverse_button.isEnabled()
+        window.add(35., 139.)
+        assert not window.reverse_button.isEnabled()
+        window.add(35.001, 139.001)
+        window.reverse_button.click()
+        assert window.document['waypoints'][0]['latitude'] == 35.001
+        validate(window.document, for_submission=True)
+
+        mission = load_document(root / 'missions/home.yaml')
+        points = mission['waypoints']
+        for axis in ('latitude', 'longitude'):
+            points[-1][axis] = points[0][axis]
+        points[1].update(attribute='pause', pause_sec=12., note='交差点')
+        points[2]['attribute'] = 'visit'
+        points[3]['attribute'] = 'confirm'
+        path = tmp_path / 'loop.yaml'
+        save_document(path, mission)
+        monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *args: (str(path), ''))
+        window.dirty = False
+        window.load()
+        window.table.selectRow(1)
+        window._uploaded_fingerprint = window._document_fingerprint
+        window.reverse_button.click()
+        result = validate(window.document, for_submission=True)
+        assert result['waypoints'][1:-1] == points[-2:0:-1]
+        assert window.table.currentRow() == len(points) - 2
+        assert window.dirty and result['revision'] == mission['revision'] + 1
+        assert window._uploaded_fingerprint != window._document_fingerprint
+        assert load_document(path) == mission
+        assert from_message(to_message(result)) == result
+        window.reverse_button.click()
+        assert window.document['waypoints'] == points
+        assert window.selected == 1
+    finally:
+        window.dirty = False
+        window.close()
+        app.processEvents()

@@ -335,7 +335,7 @@ def test_mission_buffered_qos_has_bounded_histories_and_static_durability():
     assert qos['/oak/stereo/left/image_raw']['depth'] == 20
     assert qos['/oak/depth/image_raw']['depth'] == 10
     assert qos['/oak/imu/data']['history'] == 'keep_last'
-    assert qos['/oak/imu/data']['depth'] == 400
+    assert qos['/oak/imu/data']['depth'] == 800
     assert qos['/wit/imu']['depth'] == 200
     assert qos['/tf_static']['durability'] == 'transient_local'
     assert qos['/tf_static']['history'] == 'keep_all'

@@ -122,7 +122,7 @@ ros2 launch pm_bringup mission_bag.launch.py max_cache_messages:=0
 ```
 
 Mission bagの既定QoSは `bag_qos_mission_buffered.yaml` で設定します。
-記録処理が一時的に遅れたときに備え、記録側でOAK-DのIMU（`/oak/imu/data`）を最大400件、
+記録処理が一時的に遅れたときに備え、記録側でOAK-DのIMU（`/oak/imu/data`）を最大800件、
 WITのIMUを200件、左右画像を各20件、RGB画像と深度画像を各10件、ローカルEKFの出力を100件保持します。
 保持件数を増やすとメモリ使用量や記録遅延が増える場合があり、欠測を完全には防げません。
 配信側とOpenVINSのQoSは変更しません。指定のないトピックには自動選択したQoSを使い、debugでは従来の `bag_qos.yaml` を使います。
@@ -346,6 +346,17 @@ Mission bagは、CPUが混雑したときにセンサーやVOの処理が遅れ�
 起動元のnice値が5以上ならその値を維持します。実効値はbag内の
 `provenance/recording.json` の `recorder_nice` に記録します。
 Debug bagと通常の `ros2 bag record` の優先度は変更しません。
+
+Mission bagの主記録がMCAPの場合、記録管理プロセスの専用スレッドがファイルサイズを
+約50 msごとに確認し、4 MiBごとにOSへ書き戻しを依頼します。分割は約100 msごとに
+検出し、1秒後に旧ファイルの末尾への追記も確認します。記録終了時にも残った範囲を確認します。
+書き戻し依頼は永続化を保証しません。監視が失敗した場合は警告を出して記録を続けます。
+
+監視を無効にするには `mission_writeback:=false` を指定します。
+直接実行時は `--mission-writeback false` を指定してください。
+`provenance/recording.json` の `mission_writeback_requested` は監視を要求したかを示します。
+debug、補助bag、従来の一括記録には適用しません。
+
 
 従来の設定で比較する場合は、各起動コマンドに次の引数を追加します。
 

@@ -10,7 +10,7 @@ from collections import deque
 
 import rclpy
 from nav_msgs.msg import Odometry
-from pm_msgs.msg import MotorState
+from pm_msgs.msg import MotorState, TerrainAssessment
 from pm_msgs.srv import SetPlannerMode
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy, DurabilityPolicy, qos_profile_sensor_data
@@ -88,6 +88,8 @@ class RosBackend(Node):
         path_limit = max(10, int(map_config.get('gnss_history_points', 2000)))
         self._gnss_path = deque(maxlen=path_limit)
         self._camera_enabled = False
+        self._map_display = False
+        self._assessment_subscription = None
         self._camera_config = config.get('camera', {})
         self._camera_subscription = None
         self._camera_image = None
@@ -359,10 +361,27 @@ class RosBackend(Node):
                      else 'GNSS')
         self._store('navpvt', {'gnss_state': state, 'fix_type': int(message.fix_type)})
 
+    def _assessment_callback(self, message):
+        # ROSの配列は変更せず最新の1枚だけを保持し、選択された層だけをQt側で描画する。
+        with self._lock:
+            if self._map_display and self._camera_enabled:
+                self._telemetry['assessment'] = (message, time.monotonic())
+
     def _telemetry_tick(self):
         # camera subscriptionの生成・破棄はROS executor内で行い、Qt threadとの競合を避ける。
         with self._lock:
-            enabled = self._camera_enabled
+            enabled = self._camera_enabled and not self._map_display
+            show_map = self._camera_enabled and self._map_display
+            if show_map and self._assessment_subscription is None:
+                qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
+                                 reliability=ReliabilityPolicy.BEST_EFFORT)
+                self._assessment_subscription = self.create_subscription(
+                    TerrainAssessment, '/depth_elevation_mapper/planner_costmap',
+                    self._assessment_callback, qos)
+            elif not show_map and self._assessment_subscription is not None:
+                self.destroy_subscription(self._assessment_subscription)
+                self._assessment_subscription = None
+                self._telemetry.pop('assessment', None)
             subscription = self._camera_subscription
             if enabled and subscription is None:
                 topic = self._camera_config.get('topic', '/oak/color/image_raw')
@@ -427,6 +446,15 @@ class RosBackend(Node):
     def set_camera_enabled(self, enabled):
         with self._lock:
             self._camera_enabled = bool(enabled)
+            if not enabled:
+                self._telemetry.pop('assessment', None)
+
+    def set_map_display(self, selected):
+        """表示対象だけを変更する。走行用の認識モードには要求を送らない。"""
+        with self._lock:
+            self._map_display = selected
+            if not selected:
+                self._telemetry.pop('assessment', None)
 
     def start_recording(self, profile):
         if profile not in self._bag_clients:

@@ -536,6 +536,7 @@ class ExecutionManager(Node):
             progress=self.follower.progress.status() if self.follower.progress else None,
             compute_ms=self.last_compute_ms,perception_enabled=self.p['perception_enabled'],
             perception_mode=self.perception_mode,obstacle_avoidance_enabled=self.perception_mode!='off',
+            terrain_lethal_threshold=self.p['terrain_lethal_threshold'],
             terrain_evaluation_enabled=self.perception_mode=='full_terrain',
             perception_input_ready=bool(input_ready),perception_input_error=self.terrain_error,
             assessment_drop_count=self.assessment_drop_count,

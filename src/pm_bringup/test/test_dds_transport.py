@@ -77,6 +77,7 @@ def test_recording_profiles(profile):
     args = context.launch_configurations
     assert Path(args['dds_profile']).name == 'dds_transport_2m.xml'
     assert args.get('mission_nice') == ('5' if profile == 'mission' else None)
+    assert args.get("mission_writeback") == ("true" if profile == "mission" else None)
 
 
 @pytest.mark.parametrize('profile,current,target,expected', [

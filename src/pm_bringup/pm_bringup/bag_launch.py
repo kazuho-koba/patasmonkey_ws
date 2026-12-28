@@ -39,7 +39,8 @@ def create_bag_launch(profile):
         executable = Path(get_package_prefix('pm_bringup'))/'lib/pm_bringup/record_trial'
         return [ExecuteProcess(cmd=[
             str(executable), '--profile', profile,
-            *(['--mission-nice', LaunchConfiguration('mission_nice').perform(context)]
+            *(['--mission-nice', LaunchConfiguration('mission_nice').perform(context),
+               '--mission-writeback', LaunchConfiguration('mission_writeback').perform(context)]
               if profile == 'mission' else []),
             '--output', str(output), '--workspace', values['workspace'],
             '--external-workspace', values['external_workspace'], '--storage', values['storage'],
@@ -69,7 +70,9 @@ def create_bag_launch(profile):
         root = root / 'debug'
     return LaunchDescription(launch_transport_actions() + [
         *([DeclareLaunchArgument('mission_nice', default_value='5',
-                                 description='記録処理のnice値の下限（0〜19）')]
+                                 description='記録処理のnice値の下限（0〜19）'),
+           DeclareLaunchArgument('mission_writeback', default_value='true', choices=['true', 'false'],
+                                 description='Missionの主MCAPに4 MiBごとの書き戻しを依頼する')]
           if profile == 'mission' else []),
         DeclareLaunchArgument('bag_directory', default_value=str(root)),
         DeclareLaunchArgument('bag_name', default_value='',

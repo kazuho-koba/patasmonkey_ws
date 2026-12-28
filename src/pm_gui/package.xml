@@ -9,6 +9,7 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>pm_msgs</exec_depend>
+  <exec_depend>pm_planner</exec_depend>
   <exec_depend>pm_ui_common</exec_depend>
   <exec_depend>pm_mission</exec_depend>
   <exec_depend>pm_inspector</exec_depend>

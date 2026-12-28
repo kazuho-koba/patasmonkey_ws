@@ -6,10 +6,11 @@ import numpy as np
 from PyQt5.QtCore import QPointF, Qt, QRectF, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF, QPixmap
 from PyQt5.QtWidgets import (
-    QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton,
+    QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton,
     QSplitter, QSizePolicy, QVBoxLayout, QWidget, QMessageBox,
 )
 
+from .assessment_view import render_assessment
 from .map_tiles import MapTileProvider
 from .urdf_model import UrdfRobotModel
 
@@ -564,12 +565,23 @@ class CameraPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(4)
-        self.toggle = QCheckBox('Camera display ON')
+        controls = QHBoxLayout()
+        self.toggle = QCheckBox('表示 ON')
         self.toggle.toggled.connect(backend.set_camera_enabled)
-        layout.addWidget(self.toggle)
+        controls.addWidget(self.toggle)
+        self.layer = QComboBox()
+        for label, key in [('カメラ映像', 'camera'), ('障害物認識', 'obstacle'),
+                           ('路面評価', 'terrain'), ('最終評価（hazard）', 'final')]:
+            self.layer.addItem(label, key)
+        self.layer.setToolTip('表示だけを変更します。走行時の認識モードは変わりません。')
+        controls.addWidget(self.layer, 1)
+        layout.addLayout(controls)
+        self._map_key = self._map_message = None
+        self.layer.currentIndexChanged.connect(self._change_layer)
+        self.toggle.toggled.connect(self._clear_display)
 
         # 状態をimage labelの下に置かず、画像より上へ固定して常に見えるようにする。
-        self.state = QLabel('OFF  /  カメラ表示OFF')
+        self.state = QLabel('OFF  /  表示OFF')
         self.state.setStyleSheet(
             'background:#344b5b; color:' + PALETTE['text']
             + '; padding:8px; font-size:16px; font-weight:bold;')
@@ -579,7 +591,7 @@ class CameraPanel(QWidget):
         self.details.setMinimumHeight(42)
         layout.addWidget(self.details)
 
-        self.image = QLabel('カメラ表示をONにすると画像を受信します')
+        self.image = QLabel('表示をONにすると受信します')
         self.image.setAlignment(Qt.AlignCenter)
         self.image.setMinimumSize(260, 130)
         self.image.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -587,13 +599,70 @@ class CameraPanel(QWidget):
         layout.addWidget(self.image, 1)
         self.setMinimumSize(300, 250)
 
+    def _clear_display(self):
+        self._latest_frame = self._map_key = self._map_message = None
+        self._last_rendered_count = -1
+        self.image.clear()
+        self.details.clear()
+        self.state.setStyleSheet("background:#344b5b; color:#f0f3bd; padding:8px; font-weight:bold;")
+        self.state.setText('受信待ち' if self.toggle.isChecked() else '表示 OFF')
+
+    def _change_layer(self):
+        self._clear_display()
+        self.backend.set_map_display(self.layer.currentData() != 'camera')
+
+    def _refresh_map(self, telemetry):
+        if not self.toggle.isChecked():
+            self._clear_display()
+            return
+        layer = self.layer.currentData()
+        execution = telemetry.get('execution_manager', {})
+        info = execution.get('value', {}) if execution.get('fresh') else {}
+        mode = info.get('perception_mode')
+        label = self.layer.currentText()
+        # 選択欄は未適用の場合があるので、UGVから届いた実行状態を使う。
+        if layer == 'final':
+            if mode not in ('obstacle_only', 'full_terrain'):
+                self._clear_display()
+                self.state.setText('認識OFF・評価を使用しません' if mode == 'off' else '認識モードの受信待ち')
+                return
+            label = '最終評価・' + ('障害物のみ' if mode == 'obstacle_only' else '障害物＋路面')
+        entry = telemetry.get('assessment')
+        if not entry or entry['age'] > 1.:
+            self._clear_display()
+            self.state.setText('地図の更新停止' if entry else '地図の受信待ち')
+            return
+        msg = entry['value']
+        lethal = info.get('terrain_lethal_threshold', 100)
+        key = (layer, mode, lethal)
+        if self._map_message is not msg or self._map_key != key:
+            try:
+                self._latest_frame = render_assessment(msg, layer, mode, lethal)
+            except (ValueError, TypeError) as error:
+                self._clear_display()
+                self.state.setText('地図を表示できません')
+                self.details.setText(str(error))
+                return
+            self._map_key, self._map_message = key, msg
+            self._render_frame(self._latest_frame)
+        self.state.setText(f"{label}  /  {entry['age']:.1f}秒前に受信")
+        legend = '緑 0 → 黄 50 → 赤 100　灰色 未知'
+        if layer == 'final' and not info.get('perception_input_ready'):
+            legend += '　走行用地図は未準備'
+        if layer == 'final' and mode == 'full_terrain' and 'terrain_lethal_threshold' not in info:
+            legend += '　仮定閾値 100'
+        self.details.setText(f'{msg.header.frame_id}  ↑ +Y　→ +X　1セル {msg.info.resolution:.2f} m\n{legend}')
+
     def refresh(self, snapshot):
+        if self.layer.currentData() != 'camera':
+            self._refresh_map(snapshot['telemetry'])
+            return
         camera = snapshot['camera']
         topic = camera['topic']
         age = camera['age']
         timeout = float(self.config.get('stale_timeout_sec', 2.0))
         if not camera['enabled']:
-            state, color = 'OFF  /  カメラ表示OFF', PALETTE['muted']
+            state, color = 'OFF  /  表示OFF', PALETTE['muted']
         elif not camera['subscribed']:
             state, color = '購読中  /  subscriptionを作成しています', PALETTE['yellow']
         elif camera['error']:
@@ -625,7 +694,7 @@ class CameraPanel(QWidget):
             self._latest_frame = None
             if not camera['enabled']:
                 self.image.setPixmap(QPixmap())
-                self.image.setText('カメラ表示はOFFです')
+                self.image.setText('表示はOFFです')
             elif camera['error']:
                 self.image.setText('画像の変換に失敗しました')
             else:
@@ -641,10 +710,10 @@ class CameraPanel(QWidget):
         """現在の表示枠に合わせてRGB frameを縮小し、Qt imageへコピーする。"""
         height, width, channels = frame.shape
         qimage = QImage(frame.data, width, height, channels * width, QImage.Format_RGB888).copy()
-        pixmap = QPixmap.fromImage(qimage).scaled(
-            self.image.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        # 地図は隣接セルの色を混ぜず、映像だけ滑らかに拡縮する。
+        method = Qt.SmoothTransformation if self.layer.currentData() == 'camera' else Qt.FastTransformation
+        pixmap = QPixmap.fromImage(qimage).scaled(self.image.size(), Qt.KeepAspectRatio, method)
         self.image.setPixmap(pixmap)
-        self.image.setText('')
         self._qt_render_count += 1
 
     def resizeEvent(self, event):

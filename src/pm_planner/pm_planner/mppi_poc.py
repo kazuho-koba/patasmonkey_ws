@@ -164,6 +164,8 @@ class MppiPoc:
         dv = c.max_yaw_accel*c.min_radius*c.dt
         dw = c.max_yaw_accel*c.dt
         candidate_trace=None
+        # 参照方位は候補と反復の間で共通なので、各予測時刻の三角関数を一度だけ求める。
+        cos_ref, sin_ref = np.cos(target_yaw), np.sin(target_yaw)
         for iteration in range(c.iterations):
             noise=self.rng.normal(size=(c.batch_size,c.steps,2))
             noise[:,:,0]*=c.sigma_v;noise[:,:,1]*=c.sigma_w
@@ -201,14 +203,15 @@ class MppiPoc:
                 if candidate_trace is not None:
                     candidate_trace[:,k,0]=x[:c.candidate_sample_count]
                     candidate_trace[:,k,1]=y[:c.candidate_sample_count]
-                delta_yaw=np.arctan2(np.sin(yaw-target_yaw[k]),np.cos(yaw-target_yaw[k]))
+                diff=yaw-target_yaw[k]
+                delta_yaw=np.arctan2(np.sin(diff),np.cos(diff))
                 # 距離[m²]、角度[rad²]、速度[m²/s²]、yaw rate[rad²/s²]を重み付きで加算。
                 dx=x-tx[k];dy=y-ty[k]
                 if c.tracking_mode=='corridor':
                     # 当該時刻の接線に直交する横ずれだけに許容幅を設ける。
                     # 縦方向は弱いcostで前進を誘導し、帯の端へ張り付く指令を強制しない。
-                    along=dx*np.cos(target_yaw[k])+dy*np.sin(target_yaw[k])
-                    cross=-dx*np.sin(target_yaw[k])+dy*np.cos(target_yaw[k])
+                    along=dx*cos_ref[k]+dy*sin_ref[k]
+                    cross=-dx*sin_ref[k]+dy*cos_ref[k]
                     tolerance=0. if required_active else c.path_tolerance_m
                     # 必須点・GOALへの接近は従来の重みを保ち、通常区間の帯外だけ弱く誘導する。
                     weight=c.path_cost_weight if required_active else c.corridor_cost_weight

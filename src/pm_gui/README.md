@@ -89,7 +89,30 @@ GNSS品質は`/navpvt`の`FLAGS_GNSS_FIX_OK`、`fix_type`、carrier phase flags�
 
 現行localization設定の`heading_initializer.yaml`にある`yaw_correction_radians`は`0.0`です。関連READMEではこれは実機校正済み値ではないとされています。GUIの見た目だけでlocalization補正値を変更せず、姿勢表示は`/odometry/global`が出す姿勢をそのまま使用します。必要な場合は`attitude.urdf_path`で別のURDFファイルを指定できます。
 
-OAK-D camera displayをONにした間だけ、設定されたcamera topicをBEST_EFFORT、queue depth 1でsubscribeします。通常は表示専用JPEG、bag再生用mock設定は原画像です。このQoSはBEST_EFFORT publisherとRELIABLE publisherの両方から受信できます。OFFではGUI側subscriptionを破棄します。camera driverや他nodeのpipelineには操作を送りません。画面上部のcamera statusには状態、topic、最終受信時間、callback数、cv_bridge変換数・エラー数、Qt描画更新数を表示します。
+### カメラ映像と認識結果の切り替え
+
+左上の「表示 ON」にチェックを入れ、隣の一覧で表示を選びます。
+表示を変えても、走行用の認識モードや車両の状態は変わりません。
+
+| 表示 | 内容 |
+|---|---|
+| カメラ映像 | 通常は表示用JPEG、再生用の設定では原画像 |
+| 障害物認識 | 障害物のコスト |
+| 路面評価 | 傾斜、凹凸、段差に基づく路面コスト |
+| 最終評価（hazard） | UGVが応答した認識モードに従って選んだコスト。認識OFFでは表示しません |
+
+地図は上が格子の+Y、右が+Xです。車両の前方が常に上になる表示ではありません。
+緑は0、黄は50、赤は100、灰色は未知を表します。緑でも走行できる保証はありません。
+最終評価は車体の大きさや余裕幅を考慮して危険領域を広げる前の値です。
+「障害物回避ON」では障害物の値を使います。「障害物回避＋路面評価ON」では両方の大きい値を使い、
+片方でも未知なら未知とします。ただし、どちらかが危険閾値以上なら100を優先します。
+旧版の実行管理ノードから閾値が届かない場合は、既定値100を仮定したことを表示します。
+
+地図表示中は `/depth_elevation_mapper/planner_costmap`（`pm_msgs/msg/TerrainAssessment`）を購読します。
+1秒を超えて新しい地図を受信しない場合は表示を消します。受信からの経過時間は撮像時刻からの経過時間とは異なります。
+走行の可否は実行管理ノードの状態表示で確認してください。
+映像と地図は選択した側だけをBEST_EFFORT、履歴1件で購読し、表示OFFで両方の購読を解除します。
+
 
 Docker imageには`fonts-noto-cjk`を含め、Qtの標準fontにNoto Sans CJK JPを設定します。
 
